@@ -51,7 +51,7 @@ CREATE POLICY "fund_accounts_user_read" ON public.fund_accounts
         AND (
             auth.uid() IN (
                 SELECT user_id FROM public.fund_account_members
-                WHERE fund_account_id = id
+                WHERE fund_account_id = fund_accounts.id
             )
             OR EXISTS (
                 SELECT 1 FROM public.profiles

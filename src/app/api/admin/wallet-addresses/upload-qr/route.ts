@@ -46,7 +46,7 @@ export async function POST(req: Request) {
         const networkRaw = formData.get("network");
         if (!isWalletNetwork(networkRaw)) {
             return NextResponse.json(
-                { error: "Invalid or missing network." },
+                { error: "Please choose a network." },
                 { status: 400 }
             );
         }
@@ -54,10 +54,10 @@ export async function POST(req: Request) {
 
         const file = formData.get("file");
         if (!(file instanceof File)) {
-            return NextResponse.json({ error: "QR file is required." }, { status: 400 });
+            return NextResponse.json({ error: "Please choose a QR code image." }, { status: 400 });
         }
         if (file.size === 0) {
-            return NextResponse.json({ error: "Uploaded file is empty." }, { status: 400 });
+            return NextResponse.json({ error: "The file is empty." }, { status: 400 });
         }
         if (file.size > MAX_FILE_BYTES) {
             return NextResponse.json(
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
         const mime = file.type || "image/png";
         if (!/image\/(png|jpe?g)/i.test(mime)) {
             return NextResponse.json(
-                { error: "Only PNG/JPEG images are supported." },
+                { error: "Please upload a PNG or JPEG image." },
                 { status: 400 }
             );
         }
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
         if (uploadErr) {
             console.error("[wallet upload-qr] upload error:", uploadErr);
             return NextResponse.json(
-                { error: "Failed to upload QR image." },
+                { error: "The QR code was not uploaded. Please try again." },
                 { status: 500 }
             );
         }

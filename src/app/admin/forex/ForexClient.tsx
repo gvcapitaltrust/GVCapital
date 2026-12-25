@@ -1,256 +1,133 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { notify } from "@/components/Feedback";
+import InfoTip from "@/components/InfoTip";
+import { usePaged } from "@/components/Pager";
+import PageSkeleton from "@/components/PageSkeleton";
+import { formatDateTime } from "@/lib/dateUtils";
+import { ratePoints } from "@/lib/rateHistory";
 import { useAdmin } from "@/providers/AdminProvider";
-import { useSettings } from "@/providers/SettingsProvider";
-import { ArrowLeft } from "lucide-react";
+import MarketRate from "./MarketRate";
+import RateChart, { RATE_LINES } from "./RateChart";
+
+const CARD = "min-w-0 rounded-2xl border border-gray-200 bg-white p-3 sm:p-4";
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 export default function ForexClient({ lang }: { lang: "en" | "zh" }) {
+    const zh = lang === "zh";
     const router = useRouter();
-    const { forexHistory, loading, forexSpread, handleUpdateForexRate, handleUpdateForexSpread } = useAdmin();
-    const { forexRate } = useSettings();
-    const [newRate, setNewRate] = useState("");
-    const [newSpread, setNewSpread] = useState("");
-    const [isUpdating, setIsUpdating] = useState(false);
-    const [isUpdatingSpread, setIsUpdatingSpread] = useState(false);
+    const { users, forexHistory, loading, forexRate, forexSpread, handleUpdateExchangeRate } = useAdmin();
+    // null until typed in, so the boxes follow the saved values.
+    const [rateText, setRateText] = useState<string | null>(null);
+    const [spreadText, setSpreadText] = useState<string | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [now] = useState(() => Date.now());
+    const { pageRows, pager } = usePaged(forexHistory, lang);
+    const points = useMemo(
+        () => ratePoints(forexHistory, forexRate, forexSpread, Math.max(now, new Date(forexHistory[0]?.created_at ?? 0).getTime())),
+        [forexHistory, forexRate, forexSpread, now]);
 
-    const t = {
-        en: {
-            title: "Global Pricing Control",
-            subtitle: "Manage the platform's primary valuation rate for USD to MYR conversions.",
-            currentRate: "Current Platform Rate",
-            newRateLabel: "New Target Rate (MYR)",
-            updateBtn: "Update Global Rate",
-            updatingBtn: "Propagating Rate...",
-            historyTitle: "Rate Audit History",
-            tableDate: "Date",
-            tableOld: "Old Rate",
-            tableNew: "New Rate",
-            tableChange: "Change %",
-            tableAdmin: "Admin",
-            noHistory: "No rate adjustment history found.",
-            spreadTitle: "Revenue Spread Control",
-            spreadSubtitle: "Set the RM gap added to deposits and subtracted from withdrawals (Company Profit).",
-            currentSpread: "Current RM Spread",
-            newSpreadLabel: "New RM Spread (e.g. 0.20)",
-            updateSpreadBtn: "Apply New Spread",
-            previewTitle: "Live Rate Preview",
-            depPreview: "User Deposit Rate",
-            wdlPreview: "User Withdrawal Rate",
-            revenueNote: "Revenue per $1,000 Volume"
-        },
-        zh: {
-            title: "全局定价控制",
-            subtitle: "管理平台 USD 转 MYR 的主要估值比率。",
-            currentRate: "当前平台汇率",
-            newRateLabel: "新目标汇率 (MYR)",
-            updateBtn: "更新全局汇率",
-            updatingBtn: "正在同步汇率...",
-            historyTitle: "比率审计历史",
-            tableDate: "日期",
-            tableOld: "原汇率",
-            tableNew: "新汇率",
-            tableChange: "变动 %",
-            tableAdmin: "管理员",
-            noHistory: "未发现比率调整历史。"
-        }
-    }[lang];
-
-    const handleSubmit = async () => {
-        if (!newRate || isNaN(parseFloat(newRate))) return;
-        setIsUpdating(true);
-        await handleUpdateForexRate(parseFloat(newRate));
-        setNewRate("");
-        setIsUpdating(false);
+    const t = zh ? {
+        title: "汇率", tip: "所有存款与提款所用的 USD 兑 MYR 汇率。存款汇率为汇率加点差，提款汇率为汇率减点差。", chart: "目前客户汇率",
+        chartTip: "较早的更改没有记录点差，图表以其后首个已知点差计算。", change: "更改汇率", rate: "汇率 (1 USD = RM)", spread: "点差 (RM)",
+        deposit: "存款汇率", withdrawal: "提款汇率", income: "每存入及提取 USD 1,000 的点差收入", review: "检查更改", history: "汇率记录", none: "暂无汇率更改记录。",
+        bad: "汇率必须大于点差，且点差不能为负数。", same: "汇率与点差没有更改。",
+    } : {
+        title: "Exchange Rate", tip: "The USD to MYR rate used for all deposits and withdrawals. The spread is added for deposits and deducted for withdrawals.", chart: "Current client rates",
+        chartTip: "Older changes did not record the spread. The chart uses the first known spread after them.", change: "Change rate", rate: "Rate (1 USD = RM)", spread: "Spread (RM)",
+        deposit: "Deposit rate", withdrawal: "Withdrawal rate", income: "Spread income per USD 1,000 deposited and withdrawn", review: "Review change", history: "Rate history", none: "No rate changes yet.",
+        bad: "The rate must be higher than the spread, and the spread cannot be negative.", same: "The rate and spread have not changed.",
     };
 
-    const handleSpreadSubmit = async () => {
-        if (!newSpread || isNaN(parseFloat(newSpread))) return;
-        setIsUpdatingSpread(true);
-        await handleUpdateForexSpread(parseFloat(newSpread));
-        setNewSpread("");
-        setIsUpdatingSpread(false);
-    };
+    if (loading) return <PageSkeleton />;
 
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>;
+    const current = { deposit: forexRate + forexSpread, rate: forexRate, withdrawal: forexRate - forexSpread };
+    const rate = round4(parseFloat(rateText ?? String(forexRate)));
+    const spread = round4(parseFloat(spreadText ?? String(forexSpread)));
+    const valid = spread >= 0 && rate > spread;
+
+    const save = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!valid) return notify(t.bad);
+        if (rate === forexRate && spread === forexSpread) return notify(t.same);
+        setBusy(true);
+        if (await handleUpdateExchangeRate(rate, spread)) { setRateText(null); setSpreadText(null); }
+        setBusy(false);
+    };
+    const line = (label: string, value: string) => <p className="flex items-end justify-between gap-3">{label}<span className="whitespace-nowrap font-semibold tabular-nums text-gray-900">{value}</span></p>;
+    const moved = (from: number, to: number) => (
+        <span className="flex items-center justify-end gap-1.5 tabular-nums">{from.toFixed(4)}<ArrowRight aria-hidden className="h-3 w-3" /><span className="font-semibold text-gray-900">{to.toFixed(4)}</span></span>
+    );
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-            {/* Standard Header */}
-            <div className="flex items-center gap-6">
-                <button 
-                    onClick={() => router.push(`/admin?lang=${lang}`)}
-                    className="h-12 w-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-gv-gold transition-all shadow-sm hover:shadow-md"
-                >
-                    <ArrowLeft className="h-6 w-6" />
+        <div className="space-y-3 animate-in fade-in duration-300">
+            <div className="flex items-center gap-3">
+                <button type="button" aria-label="Back / 返回" onClick={() => router.push(`/admin?lang=${lang}`)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-gray-200 bg-white text-gray-600 hover:text-gv-gold lg:h-9 lg:w-9">
+                    <ArrowLeft aria-hidden className="h-4 w-4" />
                 </button>
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-slate-900 uppercase tracking-tighter leading-none">{t.title}</h1>
-                    <p className="text-slate-400 text-sm font-medium">{t.subtitle}</p>
-                </div>
+                <h1 className="text-sm font-semibold text-gray-900">{t.title}</h1>
+                <InfoTip text={t.tip} />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
-                <div className="bg-white border border-gray-200 rounded-[40px] p-10 space-y-8 backdrop-blur-md shadow-2xl">
-                    <div className="space-y-2">
-                        <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest px-1">{t.currentRate}</p>
-                        <div className="text-5xl font-black text-gv-gold tabular-nums tracking-tighter">1 USD = RM {forexRate.toFixed(4)}</div>
-                    </div>
+            <MarketRate ourRate={forexRate} lang={lang} />
 
-                    <div className="space-y-6">
-                        <div className="space-y-2">
-                            <label className="text-[10px] text-gray-400 font-black uppercase tracking-widest px-1">{t.newRateLabel}</label>
-                            <input
-                                type="number"
-                                step="0.001"
-                                value={newRate}
-                                onChange={(e) => setNewRate(e.target.value)}
-                                placeholder="4.500"
-                                className="w-full bg-gray-50 border border-gray-200 rounded-3xl p-6 text-3xl font-black text-gray-900 focus:outline-none focus:border-gv-gold transition-all"
-                            />
-                        </div>
-                        <button
-                            onClick={handleSubmit}
-                            disabled={isUpdating || !newRate}
-                            className="w-full bg-gv-gold text-black font-black py-6 rounded-3xl uppercase tracking-widest text-xs shadow-2xl shadow-gv-gold/20 hover:-translate-y-1 transition-all disabled:opacity-50"
-                        >
-                            {isUpdating ? t.updatingBtn : t.updateBtn}
-                        </button>
-                    </div>
-                </div>
+            <div className="grid items-start gap-3 lg:grid-cols-[3fr_2fr]">
+                <section className={CARD}>
+                    <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900">{t.chart}{forexHistory.some((h) => h.new_spread == null) && <InfoTip text={t.chartTip} />}</h2>
+                    <dl className="mb-3 grid grid-cols-3 gap-2 text-xs text-gray-600">
+                        {RATE_LINES.map((l) => (
+                            <div key={l.key} className="min-w-0">
+                                <dt className="flex items-center gap-1.5"><span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: l.colour }} />{l[lang]}</dt>
+                                <dd className="text-sm font-semibold tabular-nums text-gray-900">RM {current[l.key].toFixed(4)}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    {points.length > 1 && <RateChart points={points} lang={lang} />}
+                </section>
 
-                <div className="bg-white border border-gray-200 rounded-[40px] p-10 space-y-8 backdrop-blur-md shadow-2xl">
-                    <div className="space-y-2">
-                        <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest px-1">{t.currentSpread}</p>
-                        <div className="text-5xl font-black text-indigo-500 tabular-nums tracking-tighter">RM {forexSpread.toFixed(3)}</div>
+                <form onSubmit={save} className={`${CARD} space-y-3 text-xs text-gray-600`}>
+                    <h2 className="text-sm font-semibold text-gray-900">{t.change}</h2>
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+                        <label className="min-w-0">{t.rate}<input required type="number" inputMode="decimal" min="0" step="0.0001" value={rateText ?? forexRate.toFixed(4)} onChange={(e) => setRateText(e.target.value)} className="mt-1 w-full" /></label>
+                        <label className="min-w-0">{t.spread}<input required type="number" inputMode="decimal" min="0" step="0.0001" value={spreadText ?? forexSpread.toFixed(4)} onChange={(e) => setSpreadText(e.target.value)} className="mt-1 w-full" /></label>
                     </div>
-
-                    <div className="space-y-6">
-                        <div className="space-y-2">
-                            <label className="text-[10px] text-gray-400 font-black uppercase tracking-widest px-1">{t.newSpreadLabel}</label>
-                            <input
-                                type="number"
-                                step="0.001"
-                                value={newSpread}
-                                onChange={(e) => setNewSpread(e.target.value)}
-                                placeholder="0.200"
-                                className="w-full bg-gray-50 border border-gray-200 rounded-3xl p-6 text-3xl font-black text-gray-900 focus:outline-none focus:border-indigo-500 transition-all"
-                            />
-                        </div>
-                        <button
-                            onClick={handleSpreadSubmit}
-                            disabled={isUpdatingSpread || !newSpread}
-                            className="w-full bg-indigo-500 text-white font-black py-6 rounded-3xl uppercase tracking-widest text-xs shadow-2xl shadow-indigo-500/20 hover:-translate-y-1 transition-all disabled:opacity-50"
-                        >
-                            {isUpdatingSpread ? "Updating..." : t.updateSpreadBtn}
-                        </button>
+                    <div className="space-y-1 rounded-lg bg-gray-50 p-3">
+                        {line(t.deposit, valid ? `RM ${(rate + spread).toFixed(4)}` : "-")}
+                        {line(t.withdrawal, valid ? `RM ${(rate - spread).toFixed(4)}` : "-")}
+                        {line(t.income, valid ? `RM ${(2000 * spread).toFixed(2)}` : "-")}
                     </div>
-                </div>
+                    <button type="submit" disabled={busy} className="nav-press min-h-11 w-full rounded-lg bg-gv-gold font-semibold text-white hover:bg-gv-gold/90 disabled:opacity-40 lg:min-h-9">{t.review}</button>
+                </form>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-[40px] p-10 overflow-hidden relative shadow-2xl">
-                <div className="absolute top-0 right-0 p-10 opacity-10">
-                    <div className="text-8xl font-black text-white tracking-tighter uppercase leading-none">PREVIEW</div>
-                </div>
-                
-                <h3 className="text-white text-xl font-black uppercase tracking-tighter mb-8">{t.previewTitle}</h3>
-                
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-10 relative z-10">
-                    <div className="space-y-1">
-                        <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">{t.depPreview}</p>
-                        <p className="text-3xl font-black text-emerald-400 tabular-nums">RM {(forexRate + forexSpread).toFixed(4)}</p>
-                    </div>
-                    <div className="space-y-1">
-                        <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">{t.wdlPreview}</p>
-                        <p className="text-3xl font-black text-rose-400 tabular-nums">RM {(forexRate - forexSpread).toFixed(4)}</p>
-                    </div>
-                    <div className="space-y-1">
-                        <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">{t.revenueNote}</p>
-                        <p className="text-3xl font-black text-white tabular-nums">RM {(1000 * forexSpread * 2).toFixed(2)}</p>
-                    </div>
-                </div>
-            </div>
-
-            <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                    <h3 className="text-xl font-black uppercase tracking-tighter text-gray-900">{t.historyTitle}</h3>
-                    <div className="h-[1px] flex-1 bg-white mx-8"></div>
-                </div>
-
-                <div className="bg-white border border-gray-200 rounded-[30px] md:rounded-[40px] overflow-hidden shadow-2xl">
-                    <div className="overflow-x-auto overflow-y-auto max-h-[500px] scrollbar-thin scrollbar-thumb-gray-200">
-                        {/* Desktop View (Table) */}
-                        <table className="w-full text-left hidden md:table">
-                            <thead className="bg-white border-b border-gray-200 text-[10px] font-black uppercase tracking-widest text-gray-400 sticky top-0 z-10">
-                                <tr>
-                                    <th className="px-8 py-6">{t.tableDate}</th>
-                                    <th className="px-8 py-6">{t.tableOld}</th>
-                                    <th className="px-8 py-6">{t.tableNew}</th>
-                                    <th className="px-8 py-6">{t.tableChange}</th>
-                                    <th className="px-8 py-6 text-right">{t.tableAdmin}</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
-                                {forexHistory.map((h, i) => {
-                                    const change = ((h.new_rate - h.old_rate) / h.old_rate) * 100;
-                                    return (
-                                        <tr key={i} className="text-sm group hover:bg-gray-50 transition-colors">
-                                            <td className="px-8 py-6 text-gray-500 font-mono text-xs">{new Date(h.created_at).toLocaleString()}</td>
-                                            <td className="px-8 py-6 text-gray-400 tabular-nums">RM {h.old_rate.toFixed(4)}</td>
-                                            <td className="px-8 py-6 text-gray-900 font-black tabular-nums">RM {h.new_rate.toFixed(4)}</td>
-                                            <td className="px-8 py-6">
-                                                <span className={`font-bold tabular-nums ${change >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                                                    {change >= 0 ? '+' : ''}{change.toFixed(2)}%
-                                                </span>
-                                            </td>
-                                            <td className="px-8 py-6 text-right">
-                                                <div className="text-[10px] font-black uppercase tracking-widest text-gray-400">{h.admin_username}</div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-
-                        {/* Mobile View (Grid Cards) */}
-                        <div className="md:hidden divide-y divide-gray-100">
-                            {forexHistory.map((h, i) => {
-                                const change = ((h.new_rate - h.old_rate) / h.old_rate) * 100;
-                                return (
-                                    <div key={i} className="flex flex-col animate-in slide-in-from-right-4 duration-300">
-                                        <div className="px-6 py-5 space-y-4 hover:bg-gray-50 transition-colors">
-                                            <div className="flex justify-between items-center">
-                                                <span className="text-gray-400 font-mono text-[9px] uppercase">{new Date(h.created_at).toLocaleDateString()}</span>
-                                                <span className={`px-2 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${change >= 0 ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>
-                                                    {change >= 0 ? '+' : ''}{change.toFixed(2)}%
-                                                </span>
-                                            </div>
-                                            <div className="flex justify-between items-end">
-                                                <div className="space-y-1">
-                                                    <span className="text-[8px] font-black uppercase text-gray-400 tracking-widest block">ADMIN: {h.admin_username}</span>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-[10px] font-mono text-gray-400 line-through">RM {h.old_rate.toFixed(3)}</span>
-                                                        <svg className="h-2 w-2 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path d="M9 5l7 7-7 7"/></svg>
-                                                        <span className="text-[12px] font-black text-gray-900 tracking-tighter uppercase">RM {h.new_rate.toFixed(4)}</span>
-                                                    </div>
-                                                </div>
-                                                <div className="text-right">
-                                                    <span className="text-[8px] font-bold text-gray-300 uppercase italic">Rate Adjustment</span>
-                                                </div>
-                                            </div>
-                                        </div>
+            <section className={CARD}>
+                <h2 className="mb-1 text-sm font-semibold text-gray-900">{t.history}</h2>
+                {forexHistory.length === 0 ? <p className="py-6 text-center text-xs text-gray-600">{t.none}</p> : (
+                    <ul className="divide-y divide-gray-100 text-xs text-gray-600">
+                        {pageRows.map((h) => {
+                            const from = Number(h.old_rate), to = Number(h.new_rate), pct = (to - from) / from * 100;
+                            const spreadMoved = h.new_spread != null && Number(h.old_spread) !== Number(h.new_spread);
+                            return (
+                                <li key={h.id} className="flex items-start gap-3 py-2">
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-gray-900">{formatDateTime(h.created_at)}</p>
+                                        <p className="break-words">{users.find((u) => u.id === h.changed_by)?.full_name || "-"}</p>
                                     </div>
-                                );
-                            })}
-                        </div>
-
-                        {forexHistory.length === 0 && (
-                            <div className="p-20 text-center text-gray-400 font-black uppercase tracking-widest">{t.noHistory}</div>
-                        )}
-                    </div>
-                </div>
-            </div>
+                                    <div className="space-y-0.5 text-right">
+                                        {from !== to && <div className="flex flex-wrap justify-end gap-x-3">{moved(from, to)}<span className={`font-semibold tabular-nums ${pct < 0 ? "text-red-700" : "text-emerald-800"}`}>{pct < 0 ? "-" : "+"}{Math.abs(pct).toFixed(2)}%</span></div>}
+                                        {spreadMoved && <div className="flex flex-wrap justify-end gap-x-2">{zh ? "点差" : "Spread"} {moved(Number(h.old_spread), Number(h.new_spread))}</div>}
+                                        {from === to && !spreadMoved && <span className="tabular-nums">{to.toFixed(4)}</span>}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                {pager}
+            </section>
         </div>
     );
 }

@@ -1,190 +1,108 @@
 "use client";
 
 import React, { useState } from "react";
-import { useAccounting } from "@/providers/AccountingProvider";
-import { Briefcase, ChevronDown, ChevronRight, AlertTriangle } from "lucide-react";
-import { getTierByAmount } from "@/lib/tierUtils";
+import { ChevronRight } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
+import { usePaged } from "@/components/Pager";
+import StatusBadge, { accountStatus } from "@/components/StatusBadge";
 import TierMedal from "@/components/TierMedal";
+import { bookUsd } from "@/lib/books";
+import { FUNDS } from "@/lib/investments";
+import { SHARES } from "@/lib/shareColours";
+import { planFor } from "@/lib/tierUtils";
+import { useAccounting } from "@/providers/AccountingProvider";
+import ClientBooks from "../users/ClientBooks";
+
+const card = "rounded-2xl border border-slate-200 bg-white p-3 sm:p-4";
+const NONE = "Not allocated";
+// The same colours as these funds have on the Accounting Summary.
+const COLOUR: Record<string, string> = { [FUNDS.forex.name]: SHARES[1].fill, [FUNDS.stock.name]: SHARES[2].fill, [FUNDS.other.name]: SHARES[3].fill, [NONE]: "bg-slate-400" };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Client = any;
+const held = (clients: Client[]) => clients.reduce((sum, c) => sum + (c.balance_usd || 0), 0);
+const share = (part: number, whole: number) => whole > 0 ? (part / whole) * 100 : 0;
 
 export default function FundsClient() {
-    const { fundAccounts, unallocatedUsers, loading } = useAccounting();
-    const [expandedFund, setExpandedFund] = useState<string | null>(null);
-    const [showUnallocated, setShowUnallocated] = useState(false);
+    const { fundAccounts, unallocatedUsers, users, loading } = useAccounting();
+    const [chosen, setChosen] = useState<string | null>(null);
+    const [openId, setOpenId] = useState<string | null>(null);
 
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-indigo-500 border-t-transparent animate-spin rounded-full" /></div>;
+    const groups = [...Object.values(FUNDS).map((f) => f.name), NONE].map((name) => {
+        const clients: Client[] = name === NONE ? unallocatedUsers : fundAccounts.find((f) => f.name === name)?.users ?? [];
+        return { name, clients: [...clients].sort((a, b) => (b.balance_usd || 0) - (a.balance_usd || 0)), total: held(clients) };
+    });
+    const total = groups.reduce((sum, g) => sum + g.total, 0);
+    const inFunds = groups.filter((g) => g.name !== NONE);
+    const group = groups.find((g) => g.name === chosen) ?? groups.find((g) => g.clients.length > 0) ?? groups[0];
+    const { pageRows, pager } = usePaged(group.clients, "en");
 
-    const totalAUM = fundAccounts.reduce((s, f) => s + f.totalAUM, 0);
-    const totalUsers = fundAccounts.reduce((s, f) => s + f.userCount, 0);
-    const unallocAUM = unallocatedUsers.reduce((s, u) => s + (u.balance_usd || 0), 0);
+    if (loading) return <PageSkeleton />;
+
+    const opened = users.find((u) => u.id === openId); // stays current after a fund change
 
     return (
-        <div className="space-y-4 animate-in fade-in duration-500 pb-20">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <h1 className="text-lg font-black text-slate-900 uppercase tracking-tighter leading-none flex items-center gap-2">
-                    <Briefcase className="h-5 w-5 text-indigo-500" />
-                    Fund Accounts
-                </h1>
-            </div>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-slate-600 animate-in fade-in duration-300">
+            <h1 className="flex items-center gap-1 text-sm font-semibold text-slate-900">Fund Accounts<InfoTip text="Which fund each client's principal is in today. Select a client to change the fund." /></h1>
 
-            {/* Compact Summary Strip */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left">
-                    <thead className="bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400">
-                        <tr>
-                            <th className="px-4 py-2">Total AUM</th>
-                            <th className="px-4 py-2">Funds</th>
-                            <th className="px-4 py-2 hidden sm:table-cell">Investors</th>
-                            <th className={`px-4 py-2 ${unallocatedUsers.length > 0 ? "text-amber-500" : "text-emerald-500"}`}>Unallocated</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-x divide-slate-100 font-bold tabular-nums text-[10px]">
-                        <tr>
-                            <td className="px-4 py-2.5 text-slate-900">$ {totalAUM.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                            <td className="px-4 py-2.5 text-slate-700">{fundAccounts.length}</td>
-                            <td className="px-4 py-2.5 text-slate-700 hidden sm:table-cell">{totalUsers}</td>
-                            <td className="px-4 py-2.5">
-                                <span className={unallocatedUsers.length > 0 ? "text-amber-600" : "text-emerald-600"}>
-                                    {unallocatedUsers.length} <span className="hidden sm:inline">Users</span> ($ {unallocAUM.toLocaleString(undefined, { minimumFractionDigits: 2 })})
-                                </span>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            {/* Fund List Table */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left">
-                    <thead className="bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400">
-                        <tr>
-                            <th className="px-4 py-2 w-10"></th>
-                            <th className="px-4 py-2">Fund Name</th>
-                            <th className="px-4 py-2 text-right">AUM (USD)</th>
-                            <th className="px-4 py-2 text-right hidden sm:table-cell">Market Share</th>
-                            <th className="px-4 py-2 text-right hidden md:table-cell">Investors</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                        {fundAccounts.map(fund => {
-                            const isExpanded = expandedFund === fund.name;
-                            const percentage = totalAUM > 0 ? ((fund.totalAUM / totalAUM) * 100).toFixed(1) : "0.0";
-                            return (
-                                <React.Fragment key={fund.name}>
-                                    <tr 
-                                        className={`group cursor-pointer transition-colors ${isExpanded ? "bg-indigo-50/30" : "hover:bg-slate-50"}`}
-                                        onClick={() => setExpandedFund(isExpanded ? null : fund.name)}
-                                    >
-                                        <td className="px-4 py-2 text-center">
-                                            {isExpanded ? <ChevronDown className="h-3 w-3 text-indigo-500" /> : <ChevronRight className="h-3 w-3 text-slate-300 group-hover:text-slate-500" />}
-                                        </td>
-                                        <td className="px-4 py-2">
-                                            <div className="flex items-center gap-2">
-                                                <div className="h-6 w-6 rounded-md bg-indigo-500 flex items-center justify-center text-white text-[8px] font-black">
-                                                    {fund.name.substring(0, 2).toUpperCase()}
-                                                </div>
-                                                <span className="text-[10px] font-black uppercase tracking-tight text-slate-900">{fund.name}</span>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black tabular-nums text-slate-900">
-                                            $ {fund.totalAUM.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                        </td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black tabular-nums text-slate-500">
-                                            {percentage}%
-                                        </td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black text-slate-700">
-                                            {fund.userCount}
-                                        </td>
-                                    </tr>
-                                    {isExpanded && (
-                                        <tr>
-                                            <td colSpan={5} className="bg-slate-50/50 p-0">
-                                                <div className="border-y border-slate-100 animate-in fade-in slide-in-from-top-1 duration-200">
-                                                    <table className="w-full text-left">
-                                                        <thead className="text-[7px] font-black uppercase tracking-[0.2em] text-slate-400 bg-white/50">
-                                                            <tr>
-                                                                <th className="px-10 py-1.5">Investor</th>
-                                                                <th className="px-4 py-1.5 hidden md:table-cell">Tier</th>
-                                                                <th className="px-4 py-1.5 hidden lg:table-cell">Account ID</th>
-                                                                <th className="px-4 py-1.5 text-right">Capital</th>
-                                                                <th className="px-4 py-1.5 text-right hidden sm:table-cell">% Fund</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody className="divide-y divide-slate-50">
-                                                            {fund.users.sort((a, b) => (b.balance_usd || 0) - (a.balance_usd || 0)).map(u => {
-                                                                const tier = getTierByAmount(u.balance_usd || 0);
-                                                                const pct = fund.totalAUM > 0 ? (((u.balance_usd || 0) / fund.totalAUM) * 100).toFixed(2) : "0.0";
-                                                                return (
-                                                                    <tr key={u.id} className="hover:bg-white transition-colors">
-                                                                        <td className="px-10 py-2">
-                                                                            <div className="flex items-center gap-2">
-                                                                                <TierMedal tierId={tier.id} size="xs" />
-                                                                                <div className="flex flex-col">
-                                                                                    <span className="text-[9px] font-bold text-slate-700 leading-tight">{u.full_name || u.username}</span>
-                                                                                    <span className="text-[7px] font-medium text-slate-400 leading-tight">{u.email}</span>
-                                                                                </div>
-                                                                            </div>
-                                                                        </td>
-                                                                        <td className="px-4 py-2 text-[8px] font-black uppercase tracking-widest text-slate-500 hidden md:table-cell">{tier.name}</td>
-                                                                        <td className="px-4 py-2 text-[8px] font-mono font-bold text-indigo-500 hidden lg:table-cell">{u.portfolio_account_id || "—"}</td>
-                                                                        <td className="px-4 py-2 text-right text-[9px] font-black tabular-nums text-slate-900">$ {(u.balance_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                                                        <td className="px-4 py-2 text-right text-[9px] font-black tabular-nums text-slate-400 hidden sm:table-cell">{pct}%</td>
-                                                                    </tr>
-                                                                );
-                                                            })}
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    )}
-                                </React.Fragment>
-                            );
-                        })}
-                        {fundAccounts.length === 0 && (
-                            <tr>
-                                <td colSpan={5} className="py-12 text-center">
-                                    <Briefcase className="h-8 w-8 text-slate-200 mx-auto mb-2" />
-                                    <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">No fund accounts configured.</p>
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
-            </div>
-
-            {/* Unallocated Users Strip */}
-            {unallocatedUsers.length > 0 && (
-                <div className="bg-white border border-amber-200 rounded-lg overflow-hidden">
-                    <button
-                        onClick={() => setShowUnallocated(!showUnallocated)}
-                        className="w-full px-4 py-2.5 flex items-center justify-between bg-amber-50 hover:bg-amber-100 transition-colors"
-                    >
-                        <div className="flex items-center gap-2">
-                            {showUnallocated ? <ChevronDown className="h-3 w-3 text-amber-500" /> : <ChevronRight className="h-3 w-3 text-amber-500" />}
-                            <AlertTriangle className="h-3 w-3 text-amber-500" />
-                            <span className="text-[9px] font-black uppercase tracking-widest text-amber-700">Unallocated Investors ({unallocatedUsers.length})</span>
-                        </div>
-                        <span className="text-[10px] font-black tabular-nums text-amber-700">$ {unallocAUM.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                    </button>
-                    {showUnallocated && (
-                        <div className="border-t border-amber-100 flex flex-wrap gap-2 p-3 bg-amber-50/30 animate-in fade-in duration-200">
-                            {unallocatedUsers.sort((a, b) => (b.balance_usd || 0) - (a.balance_usd || 0)).map(u => {
-                                const tier = getTierByAmount(u.balance_usd || 0);
-                                return (
-                                    <div key={u.id} className="bg-white border border-amber-100 px-3 py-1.5 rounded-md flex items-center gap-2 shadow-sm">
-                                        <TierMedal tierId={tier.id} size="xs" />
-                                        <div className="flex flex-col">
-                                            <span className="text-[9px] font-black text-slate-700">{u.full_name || u.username}</span>
-                                            <span className="text-[8px] font-black tabular-nums text-amber-600">$ {(u.balance_usd || 0).toLocaleString()}</span>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
+            <section className={card}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <h2 className="text-sm font-semibold text-slate-900">Client principal in funds</h2>
+                    <p><span className="text-sm font-semibold tabular-nums text-slate-900">{bookUsd(inFunds.reduce((sum, g) => sum + g.total, 0))}</span> <span className="tabular-nums">of {bookUsd(total)}</span></p>
                 </div>
-            )}
+                <div aria-hidden className="mt-2 flex h-6 gap-0.5 overflow-hidden rounded-lg bg-slate-100">
+                    {groups.filter((g) => g.total > 0).map((g) => <span key={g.name} className={`min-w-0.5 ${COLOUR[g.name]}`} style={{ flex: `${g.total} 1 0%` }} />)}
+                </div>
+                <div role="group" aria-label="Fund" className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+                    {groups.map((g) => (
+                        <button key={g.name} type="button" aria-pressed={group.name === g.name} onClick={() => setChosen(g.name)}
+                            className={`nav-press rounded-xl border px-3 py-2 text-left ${group.name === g.name ? "border-indigo-600 bg-indigo-50" : "border-slate-200 hover:bg-slate-50"}`}>
+                            <span className="block text-slate-700"><span aria-hidden className={`mr-1.5 inline-block h-2.5 w-2.5 rounded-sm ${COLOUR[g.name]}`} />{g.name}</span>
+                            <span className="block text-sm font-semibold tabular-nums text-slate-900">{bookUsd(g.total)}</span>
+                            <span className="block tabular-nums">{share(g.total, total).toFixed(1)}%, {g.clients.length} {g.clients.length === 1 ? "client" : "clients"}</span>
+                        </button>
+                    ))}
+                </div>
+            </section>
+
+            <section className={card}>
+                <div className="flex flex-wrap items-center justify-between gap-x-3">
+                    <h2 className="text-sm font-semibold text-slate-900">{group.name === NONE ? "Clients not in a fund" : `Clients in ${group.name}`} ({group.clients.length.toLocaleString("en-US")})</h2>
+                    {group.name === NONE && group.clients.length > 0 && <p>Not paid when profit is paid to a fund&apos;s clients.</p>}
+                </div>
+                <ul key={group.name} className="mt-1 divide-y divide-slate-100">
+                    {pageRows.map((u) => {
+                        const principal = u.balance_usd || 0;
+                        const part = share(principal, group.total);
+                        const tier = planFor(u.tier, principal);
+                        const status = accountStatus(u);
+                        return (
+                            <li key={u.id}>
+                                <button type="button" onClick={() => setOpenId(u.id)} className="block w-full space-y-2 rounded-lg px-1 py-3 text-left hover:bg-slate-50 sm:grid sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_1rem] sm:items-center sm:gap-4 sm:space-y-0">
+                                    <span className="flex min-w-0 items-center gap-3">
+                                        <span title={tier.name}><TierMedal tierId={tier.id} size="xs" /><span className="sr-only">{tier.name}</span></span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block font-semibold text-slate-900 wrap-anywhere">{u.full_name || u.username || u.email}</span>
+                                            <span className="block wrap-anywhere">{u.email}</span>
+                                            {u.portfolio_account_id && <span className="block wrap-anywhere">Account ID {u.portfolio_account_id}</span>}
+                                        </span>
+                                        {(status === "Suspended" || status === "Archived") && <StatusBadge status={status} />}
+                                    </span>
+                                    <span className="block">
+                                        <span className="flex flex-wrap justify-between gap-x-3 tabular-nums"><span className="font-semibold text-slate-900">{bookUsd(principal)}</span><span>{part.toFixed(1)}%</span></span>
+                                        <span aria-hidden className="mt-1 block h-1.5 overflow-hidden rounded-full bg-slate-100"><span className={`block h-full ${COLOUR[group.name]}`} style={{ width: `${part}%` }} /></span>
+                                    </span>
+                                    <ChevronRight aria-hidden className="hidden h-4 w-4 sm:block" />
+                                </button>
+                            </li>
+                        );
+                    })}
+                    {group.clients.length === 0 && <li className="py-8 text-center">{group.name === NONE ? "Every client with a balance is in a fund." : "No clients in this fund yet."}</li>}
+                </ul>
+                {pager}
+            </section>
+
+            {opened && <ClientBooks key={opened.id} client={opened} onClose={() => setOpenId(null)} />}
         </div>
     );
 }

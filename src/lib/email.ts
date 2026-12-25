@@ -4,6 +4,10 @@ import nodemailer, { type Transporter } from 'nodemailer';
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://gvcapital.asia').replace(/\/$/, '');
 const link = (path: string) => `${APP_URL}${path.startsWith('/') ? path : `/${path}`}`;
 
+/** Names and reasons are typed by people: never let them become HTML. */
+export const esc = (text: string) =>
+    text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 const SMTP_HOST = process.env.SMTP_HOST;
 const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
 const SMTP_USER = process.env.SMTP_USER;
@@ -32,9 +36,6 @@ const BG_COLOR = '#FAFAF8';
 const TEXT_COLOR = '#1a1a1a';
 const SECONDARY_TEXT = '#4b5563';
 
-/**
- * Base Institutional HTML Template
- */
 const getBaseTemplate = (content: string, previewText: string = "Update from GV Capital Trust") => `
 <!DOCTYPE html>
 <html>
@@ -111,7 +112,7 @@ const getBaseTemplate = (content: string, previewText: string = "Update from GV 
 </head>
 <body>
   <div style="display: none; max-height: 0px; overflow: hidden;">
-    ${previewText}
+    ${esc(previewText)}
   </div>
   <div class="container">
     <div class="header">
@@ -123,8 +124,8 @@ const getBaseTemplate = (content: string, previewText: string = "Update from GV 
     <div class="footer">
       <p>&copy; ${new Date().getFullYear()} GV Capital Trust. All rights reserved.</p>
       <p class="disclaimer">
-        This email is intended solely for the addressee and contains confidential information.
-        GV Capital Trust is a regulated financial institution. Past performance is not indicative of future results.
+        This email is meant only for the person it is addressed to. Our staff will never ask for your password or 6-digit PIN.
+        GV Capital Trust is not a licensed bank. We operate as a private investment vehicle. Investing involves risk of loss, and past performance does not guarantee future results.
       </p>
     </div>
   </div>
@@ -167,15 +168,14 @@ export async function sendRegistrationEmails(adminEmail: string, userEmail: stri
   // To Admin
   await sendEmail({
     to: adminEmail,
-    subject: `🔔 New User Registration: ${userName}`,
+    subject: `New client registered: ${userName}`,
     content: `
-      <h2>New Member Joined</h2>
-      <p>A new user has registered on the platform.</p>
-      <p><strong>Name:</strong> ${userName}</p>
-      ${userUsername ? `<p><strong>Username:</strong> ${userUsername}</p>` : ''}
-      <p><strong>Email:</strong> ${userEmail}</p>
-      ${referralName ? `<p><strong>Referred by:</strong> ${referralName}</p>` : ''}
-      <a href="${link('/admin/users')}" class="button">Review Profile</a>
+      <h2>New client registered</h2>
+      <p><strong>Name:</strong> ${esc(userName)}</p>
+      ${userUsername ? `<p><strong>Username:</strong> ${esc(userUsername)}</p>` : ''}
+      <p><strong>Email:</strong> ${esc(userEmail)}</p>
+      ${referralName ? `<p><strong>Referred by:</strong> ${esc(referralName)}</p>` : ''}
+      <a href="${link('/admin/users')}" class="button">View Client</a>
     `
   });
 
@@ -184,13 +184,12 @@ export async function sendRegistrationEmails(adminEmail: string, userEmail: stri
     to: userEmail,
     subject: `Welcome to GV Capital Trust, ${userName}`,
     content: `
-      <h2>Welcome Aboard</h2>
-      <p>Dear ${userName},</p>
-      <p>Thank you for choosing <span class="highlight">GV Capital Trust</span> for your financial journey. Your account has been successfully created.</p>
-      <p>To start exploring our institutional-grade investment management services, please log in to your dashboard.</p>
+      <h2>Your account is open</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>Thank you for registering with <span class="highlight">GV Capital Trust</span>. Your account has been opened.</p>
       <div class="divider"></div>
-      <p><strong>Next Step:</strong> Complete your KYC verification to unlock full account features.</p>
-      <a href="${link('/dashboard')}" class="button">Go to Dashboard</a>
+      <p><strong>Next step:</strong> Verify your identity (KYC) before you make a deposit.</p>
+      <a href="${link('/dashboard')}" class="button">Log In</a>
     `
   });
 
@@ -198,13 +197,12 @@ export async function sendRegistrationEmails(adminEmail: string, userEmail: stri
   if (referralEmail && referralName) {
     await sendEmail({
       to: referralEmail,
-      subject: `Friend Joined: ${userName}`,
+      subject: `${userName} registered with your referral code`,
       content: `
-        <h2>Growing Your Network</h2>
-        <p>Dear ${referralName},</p>
-        <p>We're pleased to inform you that your friend <span class="highlight">${userName}</span> has successfully registered using your referral link.</p>
-        <p>Once they complete their first deposit, your referral rewards will be credited to your account.</p>
-        <a href="${link('/dashboard/referrals')}" class="button">View Referral Team</a>
+        <h2>Your friend has registered</h2>
+        <p>Dear ${esc(referralName)},</p>
+        <p><span class="highlight">${esc(userName)}</span> has registered with your referral code.</p>
+        <a href="${link('/dashboard/referrals')}" class="button">View My Referrals</a>
       `
     });
   }
@@ -217,14 +215,13 @@ export async function sendKYCSubmissionEmail(adminEmail: string, userName: strin
   // To Admin
   await sendEmail({
     to: adminEmail,
-    subject: `📦 KYC Submission Alert: ${userName}`,
+    subject: `KYC to review: ${userName}`,
     content: `
-      <h2>KYC Documents Received</h2>
-      <p>A user has submitted their KYC documents for review.</p>
-      <p><strong>Name:</strong> ${userName}</p>
-      ${userUsername ? `<p><strong>Username:</strong> ${userUsername}</p>` : ''}
-      <p><strong>Email:</strong> ${userEmail}</p>
-      <p>Please review the documents in the admin panel and update their verification status.</p>
+      <h2>KYC documents received</h2>
+      <p><strong>Name:</strong> ${esc(userName)}</p>
+      ${userUsername ? `<p><strong>Username:</strong> ${esc(userUsername)}</p>` : ''}
+      <p><strong>Email:</strong> ${esc(userEmail)}</p>
+      <p>Please check the documents and approve or reject the application.</p>
       <a href="${link('/admin/kyc')}" class="button">Review KYC</a>
     `
   });
@@ -232,14 +229,12 @@ export async function sendKYCSubmissionEmail(adminEmail: string, userName: strin
   // To User — confirmation
   await sendEmail({
     to: userEmail,
-    subject: `KYC Documents Received — Under Review`,
+    subject: `We have received your KYC documents`,
     content: `
-      <h2>Verification In Progress</h2>
-      <p>Dear ${userName},</p>
-      <p>We've received your KYC documents and they are now <span class="highlight">queued for review</span> by our compliance team.</p>
-      <p>You'll receive another email once verification completes (usually within 24-48 hours). No action is needed from you in the meantime.</p>
-      <div class="divider"></div>
-      <p>Thank you for completing this important step.</p>
+      <h2>Documents received</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We have received your identity verification (KYC) documents. We usually finish checking within 1 to 2 days and will email you the result.</p>
+      <p>You do not need to do anything now.</p>
     `
   });
 }
@@ -250,14 +245,14 @@ export async function sendKYCSubmissionEmail(adminEmail: string, userName: strin
 export async function sendKYCRejectionEmail(userEmail: string, userName: string, reason: string) {
   await sendEmail({
     to: userEmail,
-    subject: `Action Required: KYC Verification Update`,
+    subject: `Please submit your KYC documents again`,
     content: `
-      <h2>Additional Information Needed</h2>
-      <p>Dear ${userName},</p>
-      <p>Thank you for submitting your verification documents. After review, we are unable to verify your identity at this time.</p>
-      <p><strong>Reason:</strong> ${reason || 'Documents could not be verified.'}</p>
-      <p>Please log in to your dashboard to resubmit the requested documents. If you believe this was in error, contact our support team.</p>
-      <a href="${link('/verify')}" class="button">Resubmit Documents</a>
+      <h2>We could not verify your identity</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We have checked your documents and could not verify your identity.</p>
+      <p><strong>Reason:</strong> ${esc(reason || 'Documents could not be verified.')}</p>
+      <p>Please log in and submit your documents again. If you think this is a mistake, please contact us.</p>
+      <a href="${link('/verify')}" class="button">Submit Again</a>
     `
   });
 }
@@ -269,13 +264,12 @@ export async function sendKYCVerificationEmails(userEmail: string, referralEmail
   // To User
   await sendEmail({
     to: userEmail,
-    subject: `✅ Identity Verified: GV Capital Trust`,
+    subject: `Your identity is verified`,
     content: `
-      <h2>Verification Complete</h2>
-      <p>Dear ${userName},</p>
-      <p>We are pleased to inform you that your identity verification (KYC) has been <span class="highlight">successfully verified</span>.</p>
-      <p>Your account is now fully active, and you can begin making deposits and managing your investments.</p>
-      <a href="${link('/dashboard/deposit')}" class="button">Make Your First Deposit</a>
+      <h2>Identity verified</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>Your identity verification (KYC) has been approved. You can now make a deposit.</p>
+      <a href="${link('/dashboard/deposit')}" class="button">Make a Deposit</a>
     `
   });
 
@@ -283,12 +277,11 @@ export async function sendKYCVerificationEmails(userEmail: string, referralEmail
   if (referralEmail && referralName) {
     await sendEmail({
       to: referralEmail,
-      subject: `Friend Verified: ${userName}`,
+      subject: `${userName} has been verified`,
       content: `
-        <h2>Network Milestone</h2>
-        <p>Dear ${referralName},</p>
-        <p>Your referred friend <span class="highlight">${userName}</span> has completed their KYC verification.</p>
-        <p>Your referral stats have been updated accordingly.</p>
+        <h2>Your friend has been verified</h2>
+        <p>Dear ${esc(referralName)},</p>
+        <p><span class="highlight">${esc(userName)}</span> has completed identity verification (KYC).</p>
       `
     });
   }
@@ -303,30 +296,27 @@ export async function sendDepositEmails(adminEmail: string, userEmail: string, u
   // To Admin
   await sendEmail({
     to: adminEmail,
-    subject: `💰 New Deposit Alert: ${formattedAmount}`,
+    subject: `Deposit to review: ${formattedAmount}`,
     content: `
-      <h2>Deposit Request Received</h2>
-      <p>A new deposit has been reported on the platform.</p>
-      <p><strong>Name:</strong> ${userName}</p>
-      ${userUsername ? `<p><strong>Username:</strong> ${userUsername}</p>` : ''}
-      <p><strong>Email:</strong> ${userEmail}</p>
+      <h2>New deposit request</h2>
+      <p><strong>Name:</strong> ${esc(userName)}</p>
+      ${userUsername ? `<p><strong>Username:</strong> ${esc(userUsername)}</p>` : ''}
+      <p><strong>Email:</strong> ${esc(userEmail)}</p>
       <p><strong>Amount:</strong> <span class="highlight">${formattedAmount}</span></p>
-      <p>Please cross-reference with bank records and confirm the transaction.</p>
-      <a href="${link('/admin/deposits')}" class="button">Manage Deposits</a>
+      <p>Please check the receipt against the bank or wallet record before you approve.</p>
+      <a href="${link('/admin/deposits')}" class="button">View Deposits</a>
     `
   });
 
   // To User
   await sendEmail({
     to: userEmail,
-    subject: `Confirmation: Deposit Request Received`,
+    subject: `We have received your deposit request`,
     content: `
-      <h2>Deposit under Review</h2>
-      <p>Dear ${userName},</p>
+      <h2>Deposit request received</h2>
+      <p>Dear ${esc(userName)},</p>
       <p>We have received your deposit request of <span class="highlight">${formattedAmount}</span>.</p>
-      <p>Our team is currently verifying the transaction. Funds will be reflected in your wallet once confirmed (usually within 12-24 hours).</p>
-      <div class="divider"></div>
-      <p>Thank you for your continued trust in GV Capital.</p>
+      <p>We are checking the transfer. Your account is usually credited within 24 hours.</p>
     `
   });
 }
@@ -338,13 +328,13 @@ export async function sendDepositApprovedEmail(userEmail: string, userName: stri
   const formattedAmount = `${currency} ${amount}`;
   await sendEmail({
     to: userEmail,
-    subject: `✅ Deposit Approved: ${formattedAmount} Credited`,
+    subject: `Deposit credited: ${formattedAmount}`,
     content: `
-      <h2>Deposit Successfully Credited</h2>
-      <p>Dear ${userName},</p>
-      <p>Your deposit of <span class="highlight">${formattedAmount}</span> has been verified and credited to your account.</p>
-      <p>Your funds are now active and being managed under your selected investment tier.</p>
-      <a href="${link('/dashboard')}" class="button">View Dashboard</a>
+      <h2>Deposit credited</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>Your deposit of <span class="highlight">${formattedAmount}</span> has been credited to your account.</p>
+      <p>The lock-in period for all your principal is now counted from this deposit.</p>
+      <a href="${link('/dashboard')}" class="button">View My Account</a>
     `
   });
 }
@@ -356,14 +346,14 @@ export async function sendDepositRejectedEmail(userEmail: string, userName: stri
   const formattedAmount = `${currency} ${amount}`;
   await sendEmail({
     to: userEmail,
-    subject: `Deposit Update: Action Required (${formattedAmount})`,
+    subject: `Deposit not approved: ${formattedAmount}`,
     content: `
-      <h2>Deposit Could Not Be Verified</h2>
-      <p>Dear ${userName},</p>
-      <p>We were unable to verify your recent deposit request of <span class="highlight">${formattedAmount}</span>.</p>
-      <p><strong>Reason:</strong> ${reason || 'Transaction could not be confirmed against bank records.'}</p>
-      <p>If you have already transferred the funds, please contact our support team with the transfer reference. Otherwise, you can submit a new deposit request.</p>
-      <a href="${link('/dashboard/deposit')}" class="button">Submit New Deposit</a>
+      <h2>Deposit not approved</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We could not verify your deposit request of <span class="highlight">${formattedAmount}</span>.</p>
+      <p><strong>Reason:</strong> ${esc(reason || 'The transfer was not found in our bank or wallet record.')}</p>
+      <p>If you have made the transfer, please contact us with the transfer reference number. Otherwise, you can submit a new deposit request.</p>
+      <a href="${link('/dashboard/deposit')}" class="button">Make a Deposit</a>
     `
   });
 }
@@ -386,19 +376,19 @@ const renderWithdrawalBreakdown = (currency: string, fallbackAmount: string, bre
   return `
     <table cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:16px 0;border-collapse:collapse;font-size:14px;">
       <tr>
-        <td style="padding:10px 12px;color:#4b5563;background:#f9fafb;border-radius:6px 0 0 0;">Gross Amount</td>
+        <td style="padding:10px 12px;color:#4b5563;background:#f9fafb;border-radius:6px 0 0 0;">Withdrawal amount</td>
         <td style="padding:10px 12px;text-align:right;font-weight:700;color:#1a1a1a;background:#f9fafb;border-radius:0 6px 0 0;">${currency} ${fmt(breakdown.grossAmount)}</td>
       </tr>
       <tr>
-        <td style="padding:10px 12px;color:#dc2626;background:#fef2f2;font-style:italic;">Early Withdrawal Penalty (40%)</td>
+        <td style="padding:10px 12px;color:#dc2626;background:#fef2f2;font-style:italic;">Early withdrawal penalty (40%)</td>
         <td style="padding:10px 12px;text-align:right;font-weight:700;color:#dc2626;background:#fef2f2;">– ${currency} ${fmt(breakdown.penaltyAmount)}</td>
       </tr>
       <tr>
-        <td style="padding:14px 12px;color:#059669;background:#ecfdf5;border-top:2px solid #d1fae5;border-radius:0 0 0 6px;font-weight:700;">Net Payout</td>
+        <td style="padding:14px 12px;color:#059669;background:#ecfdf5;border-top:2px solid #d1fae5;border-radius:0 0 0 6px;font-weight:700;">Amount you receive</td>
         <td style="padding:14px 12px;text-align:right;font-weight:800;color:#059669;background:#ecfdf5;border-top:2px solid #d1fae5;border-radius:0 0 6px 0;font-size:16px;">${currency} ${fmt(breakdown.netPayout)}</td>
       </tr>
     </table>
-    <p style="font-size:12px;color:#6b7280;font-style:italic;">A 40% penalty applies because the withdrawal includes capital still within its lock-in period. Profits and matured capital are exempt.</p>
+    <p style="font-size:12px;color:#6b7280;font-style:italic;">The 40% penalty applies because the principal is still in the lock-in period.</p>
   `;
 };
 
@@ -421,15 +411,14 @@ export async function sendWithdrawalEmails(
   // To Admin
   await sendEmail({
     to: adminEmail,
-    subject: `💸 Withdrawal Request: ${subjectAmount}${breakdown ? ' (with penalty)' : ''}`,
+    subject: `Withdrawal to review: ${subjectAmount}${breakdown ? ' (with penalty)' : ''}`,
     content: `
-      <h2>Withdrawal Alert</h2>
-      <p>A user has requested a withdrawal.</p>
-      <p><strong>Name:</strong> ${userName}</p>
-      ${userUsername ? `<p><strong>Username:</strong> ${userUsername}</p>` : ''}
-      <p><strong>Email:</strong> ${userEmail}</p>
+      <h2>New withdrawal request</h2>
+      <p><strong>Name:</strong> ${esc(userName)}</p>
+      ${userUsername ? `<p><strong>Username:</strong> ${esc(userUsername)}</p>` : ''}
+      <p><strong>Email:</strong> ${esc(userEmail)}</p>
       ${breakdownHtml}
-      <p>Please review the request and proceed with the payout.</p>
+      <p>Please check the request before you approve and pay it.</p>
       <a href="${link('/admin/withdrawals')}" class="button">Manage Withdrawals</a>
     `
   });
@@ -437,14 +426,14 @@ export async function sendWithdrawalEmails(
   // To User
   await sendEmail({
     to: userEmail,
-    subject: `Withdrawal Request Received: ${subjectAmount}`,
+    subject: `We have received your withdrawal request: ${subjectAmount}`,
     content: `
-      <h2>Withdrawal Processing</h2>
-      <p>Dear ${userName},</p>
-      <p>Your withdrawal request has been received and is being processed by our finance team. You will be notified once the funds are dispatched to your designated account.</p>
+      <h2>Withdrawal request received</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We have received your withdrawal request and will process it within 3 working days. We will email you once it is paid.</p>
       ${breakdownHtml}
       <div class="divider"></div>
-      <p style="font-size:12px;color:#6b7280;">If you did not initiate this withdrawal, please contact our support team immediately.</p>
+      <p style="font-size:12px;color:#6b7280;">If you did not make this request, please contact us immediately at support@gvcapital.asia.</p>
     `
   });
 }
@@ -465,14 +454,14 @@ export async function sendWithdrawalCompletedEmail(
 
   await sendEmail({
     to: userEmail,
-    subject: `💵 Withdrawal Completed: ${subjectAmount}`,
+    subject: `Withdrawal paid: ${subjectAmount}`,
     content: `
-      <h2>Funds Successfully Dispatched</h2>
-      <p>Dear ${userName},</p>
-      <p>Your withdrawal has been released and dispatched to your designated account.</p>
+      <h2>Withdrawal paid</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We have paid your withdrawal to your account.</p>
       ${breakdownHtml}
-      <p>Please allow your bank up to 1-3 business days to reflect the deposit. USDT transfers typically appear within 30 minutes.</p>
-      <a href="${link('/dashboard/transactions')}" class="button">View Transaction History</a>
+      <p>Bank transfers may take 1 to 3 working days to appear. USDT transfers usually arrive within 30 minutes.</p>
+      <a href="${link('/dashboard/transactions')}" class="button">View Transactions</a>
     `
   });
 }
@@ -493,14 +482,14 @@ export async function sendWithdrawalRejectedEmail(
 
   await sendEmail({
     to: userEmail,
-    subject: `Withdrawal Request Declined (${formattedAmount})`,
+    subject: `Withdrawal not approved: ${formattedAmount}`,
     content: `
-      <h2>Withdrawal Could Not Be Processed</h2>
-      <p>Dear ${userName},</p>
-      <p>Your recent withdrawal request has been declined.</p>
+      <h2>Withdrawal not approved</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>We did not approve your withdrawal request.</p>
       ${breakdownHtml}
-      <p><strong>Reason:</strong> ${reason || 'Withdrawal could not be processed at this time.'}</p>
-      <p>The reserved amount has been returned to your withdrawable balance. You may submit a new request once the issue is resolved.</p>
+      <p><strong>Reason:</strong> ${esc(reason || 'Withdrawal could not be processed at this time.')}</p>
+      <p>The amount has been returned to your account. You can submit a new request.</p>
       <a href="${link('/dashboard/withdraw')}" class="button">Manage Withdrawals</a>
     `
   });
@@ -513,55 +502,24 @@ export async function sendAccountStatusEmail(userEmail: string, userName: string
   if (isDeactivated) {
     await sendEmail({
       to: userEmail,
-      subject: `⚠️ Account Suspended: GV Capital Trust`,
+      subject: `Your account has been suspended`,
       content: `
-        <h2>Account Access Suspended</h2>
-        <p>Dear ${userName},</p>
-        <p>Your GV Capital Trust account has been <span class="highlight">suspended</span> by our compliance team. Login and account actions are temporarily disabled.</p>
-        <p>If you believe this was in error or wish to appeal, please contact our support team immediately.</p>
-        <a href="mailto:support@gvcapital.asia" class="button">Contact Support</a>
+        <h2>Account suspended</h2>
+        <p>Dear ${esc(userName)},</p>
+        <p>Your GV Capital Trust account has been <span class="highlight">suspended</span>. You cannot log in, make deposits or make withdrawals.</p>
+        <p>If you think this is a mistake, please contact us.</p>
+        <a href="mailto:support@gvcapital.asia" class="button">Contact Us</a>
       `
     });
   } else {
     await sendEmail({
       to: userEmail,
-      subject: `Account Reactivated: GV Capital Trust`,
+      subject: `Your account has been reactivated`,
       content: `
-        <h2>Welcome Back</h2>
-        <p>Dear ${userName},</p>
-        <p>Your GV Capital Trust account has been <span class="highlight">reactivated</span> and full access has been restored.</p>
-        <p>You can now log in and continue managing your investments as usual.</p>
-        <a href="${link('/login')}" class="button">Sign In</a>
-      `
-    });
-  }
-}
-
-/**
- * 8. Role change (admin promotion / demotion)
- */
-export async function sendRoleChangeEmail(userEmail: string, userName: string, isPromotion: boolean) {
-  if (isPromotion) {
-    await sendEmail({
-      to: userEmail,
-      subject: `Administrative Access Granted`,
-      content: `
-        <h2>Account Privileges Updated</h2>
-        <p>Dear ${userName},</p>
-        <p>You have been granted <span class="highlight">administrator privileges</span> on the GV Capital Trust platform.</p>
-        <p>You will now have access to the admin panel on your next login. Please use these privileges responsibly and in accordance with our internal policies.</p>
-        <a href="${link('/admin')}" class="button">Open Admin Panel</a>
-      `
-    });
-  } else {
-    await sendEmail({
-      to: userEmail,
-      subject: `Account Privileges Updated`,
-      content: `
-        <h2>Administrative Access Removed</h2>
-        <p>Dear ${userName},</p>
-        <p>Your administrator privileges on the GV Capital Trust platform have been removed. Standard account access remains unchanged.</p>
-        <p>If you have questions about this change, please contact our support team.</p>
+        <h2>Account reactivated</h2>
+        <p>Dear ${esc(userName)},</p>
+        <p>Your GV Capital Trust account has been <span class="highlight">reactivated</span>. You can now log in.</p>
+        <a href="${link('/login')}" class="button">Log In</a>
       `
     });
   }
@@ -573,13 +531,13 @@ export async function sendRoleChangeEmail(userEmail: string, userName: string, i
 export async function sendFundAccountAssignmentEmail(userEmail: string, userName: string, fundName: string, allocatedAmountUsd: number) {
   await sendEmail({
     to: userEmail,
-    subject: `📊 Enrolled in Investment Fund: ${fundName}`,
+    subject: `Your money has been placed in ${fundName}`,
     content: `
-      <h2>Fund Allocation Confirmed</h2>
-      <p>Dear ${userName},</p>
-      <p>You have been enrolled in the <span class="highlight">${fundName}</span> investment fund.</p>
-      <p><strong>Initial allocation:</strong> USD ${allocatedAmountUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
-      <p>You can monitor your fund performance and allocation history from your dashboard.</p>
+      <h2>Fund allocation</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>Part of your balance has been placed in the <span class="highlight">${esc(fundName)}</span> fund.</p>
+      <p><strong>Amount:</strong> USD ${allocatedAmountUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+      <p>You can view the results of the fund after you log in.</p>
       <a href="${link('/dashboard/fund-accounts')}" class="button">View Fund Performance</a>
     `
   });
@@ -591,13 +549,12 @@ export async function sendFundAccountAssignmentEmail(userEmail: string, userName
 export async function sendFundAccountRemovalEmail(userEmail: string, userName: string, fundName: string) {
   await sendEmail({
     to: userEmail,
-    subject: `Fund Membership Ended: ${fundName}`,
+    subject: `Your money has been withdrawn from ${fundName}`,
     content: `
-      <h2>Fund Allocation Removed</h2>
-      <p>Dear ${userName},</p>
-      <p>Your enrollment in the <span class="highlight">${fundName}</span> fund has been ended. Any allocated capital has been returned to your main investment balance.</p>
-      <p>Please review your dashboard for an updated breakdown of your active funds.</p>
-      <a href="${link('/dashboard')}" class="button">Open Dashboard</a>
+      <h2>Removed from fund</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>Your money is no longer placed in the <span class="highlight">${esc(fundName)}</span> fund. The amount remains in your account balance.</p>
+      <a href="${link('/dashboard')}" class="button">View My Account</a>
     `
   });
 }
@@ -610,15 +567,13 @@ export async function sendDividendEmail(userEmail: string, userName: string, amo
 
   await sendEmail({
     to: userEmail,
-    subject: `✨ Dividend Payment Received: ${formattedAmount}`,
+    subject: `Dividend credited: ${formattedAmount}`,
     content: `
-      <h2>Your Assets are Working</h2>
-      <p>Dear ${userName},</p>
-      <p>We are pleased to announce that a dividend of <span class="highlight">${formattedAmount}</span> has been credited to your account.</p>
-      <p>This payment represents your share of the profits generated by our institutional management strategies.</p>
-      <div class="divider"></div>
-      <p>Log in to your dashboard to view your updated balance and performance history.</p>
-      <a href="${link('/dashboard')}" class="button">View Performance</a>
+      <h2>Dividend credited</h2>
+      <p>Dear ${esc(userName)},</p>
+      <p>A dividend of <span class="highlight">${formattedAmount}</span> has been credited to your account.</p>
+      <p>You can withdraw it at any time.</p>
+      <a href="${link('/dashboard')}" class="button">View My Account</a>
     `
   });
 }

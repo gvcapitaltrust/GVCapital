@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import TransactionsClient from "./TransactionsClient";
 
 export const metadata: Metadata = {
-    title: "Transaction History",
+    title: "History & Statements",
 };
 
 export default async function TransactionsPage({

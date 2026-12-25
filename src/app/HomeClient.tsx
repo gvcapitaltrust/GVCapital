@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import GlobalFooter from "@/components/GlobalFooter";
@@ -13,13 +13,10 @@ export default function HomeClient() {
     const { user, loading: authLoading } = useAuth();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const [lang, setLang] = useState<"en" | "zh">("en");
+    const lang = searchParams?.get("lang") === "zh" ? "zh" : "en";
+    const setLang = (next: "en" | "zh") => router.replace(`/?lang=${next}`, { scroll: false });
 
     useEffect(() => {
-        const l = searchParams?.get("lang");
-        if (l === "zh") setLang("zh");
-        else if (l === "en") setLang("en");
-
         const checkMaintenance = async () => {
             try {
                 const { data } = await supabase.from('platform_settings').select('value').eq('key', 'maintenance_mode').single();
@@ -31,85 +28,85 @@ export default function HomeClient() {
             }
         };
         checkMaintenance();
-    }, [searchParams, router]);
+    }, [router]);
 
     const content = {
         en: {
             hero: {
-                slogan: "Trusty. Integrity. Freedom.",
+                slogan: "Trust. Integrity. Service.",
                 title: "GV Capital Trust",
-                desc: "Your partner in wealth management and financial freedom. We provide bespoke trust services with a commitment to integrity and excellence.",
-                btnStart: "Get Started",
-                btnExplore: "Explore Our Services",
+                desc: "We manage investment funds for private clients and pay dividends monthly.",
+                btnStart: "Open an Account",
+                btnExplore: "Our Services",
             },
             about: {
-                title: "What We Do",
-                subtitle: "Empowering Financial and Time Freedom",
-                desc1: "At GV Capital Trust, we specialize in professional capital allocation and structured wealth management.",
-                desc2: "Our core mission is to provide secure, transparent, and profitable investment strategies driven by advanced market analysis. We handle the complexities of the market so you can enjoy stable, automated monthly dividends.",
-                stats: { clients: "Global Clients", volume: "Managed Volume", uptime: "System Uptime" }
+                title: "About Us",
+                subtitle: "Investment management for private clients",
+                desc1: "You choose an investment plan. Our team manages the funds on your behalf.",
+                desc2: "We invest in foreign exchange, shares and other markets. You can check your balance, dividends and statements online at any time. Dividend rates are targets and are not guaranteed.",
+                stats: { clients: "Investment plans", volume: "Lock-in period", uptime: "Dividend payment" }
             },
             services: {
-                title: "Our Core Offerings",
+                title: "Our Services",
                 items: [
-                    { title: "Capital Management", desc: "Professional fund allocation in high-yield markets managed by expert managers." },
-                    { title: "Monthly Dividends", desc: "Automated monthly profit distribution based on your investment performance." },
-                    { title: "Market Strategies", desc: "Leveraging advanced proprietary fund management algorithms for reliable returns." },
-                    { title: "Secure Trust Vault", desc: "Bank-grade security, end-to-end encryption, and strict KYC protocols." }
+                    { title: "Fund Management", desc: "Our team manages your funds according to the plan you choose." },
+                    { title: "Monthly Dividends", desc: "Dividends are credited to your account every month." },
+                    { title: "Fund Performance", desc: "See the daily and monthly results of the fund you are invested in." },
+                    { title: "Account Security", desc: "Identity verification for every client, and a 6-digit PIN for every withdrawal." }
                 ]
             },
             process: {
                 title: "How It Works",
                 steps: [
-                    { title: "Register & Verify", desc: "Create your account and complete our secure KYC verification process." },
-                    { title: "Deposit Capital", desc: "Fund your account using our supported seamless payment gateways." },
-                    { title: "Select Allocation", desc: "Choose your investment strategy and let our experts handle the fund management." },
-                    { title: "Earn Dividends", desc: "Profits are automatically credited to your wallet, available for you to withdraw anytime." }
+                    { title: "Register", desc: "Open an account and verify your identity with your MyKad or passport." },
+                    { title: "Deposit", desc: "Transfer USDT, then upload your receipt." },
+                    { title: "Choose a Plan", desc: "Your deposit amount decides your plan and dividend rate." },
+                    { title: "Receive Dividends", desc: "Dividends are credited monthly. You can withdraw them at any time." }
                 ]
             },
             cta: {
-                join: "Join GV Capital Trust Today",
-                desc: "Step into the future of automated wealth management.",
-                btn: "Create Free Account"
+                join: "Open an Account",
+                desc: "You need a referral code from an existing client to register.",
+                btn: "Register Now"
             }
         },
         zh: {
             hero: {
-                slogan: "信任 · 诚信 · 自由",
+                slogan: "信任 · 诚信 · 服务",
                 title: "GV 资本信托",
-                desc: "您在财富管理和财务自由方面的合作伙伴。我们致力于以诚信和卓越提供定制的信托服务。",
-                btnStart: "立即开始",
-                btnExplore: "探索我们的服务",
+                desc: "我们为私人客户管理投资资金，并每月派发股息。",
+                btnStart: "开设户口",
+                btnExplore: "我们的服务",
             },
             about: {
-                title: "我们的业务",
-                subtitle: "赋能财务与时间的自由",
-                desc1: "在 GV 资本信托，我们专注于专业的资金配置和结构化的财富管理。",
-                desc2: "我们的核心使命是提供安全、透明、高收益的专业投资策略。我们处理复杂的市场运作，让您尽享稳定、自动化的每月分红。",
-                stats: { clients: "全球客户", volume: "管理资金量", uptime: "系统运行时长" }
+                title: "关于我们",
+                subtitle: "为私人客户管理投资",
+                desc1: "您选择投资配套，由我们的团队代您管理资金。",
+                desc2: "我们投资于外汇、股票及其他市场。您可随时上网查看结余、股息与结单。股息率仅为目标，并非保证。",
+                stats: { clients: "投资配套", volume: "锁定期", uptime: "股息派发" }
             },
             services: {
-                title: "核心服务",
+                title: "我们的服务",
                 items: [
-                    { title: "资金管理", desc: "由具备丰富经验的管理专家在稳健市场进行专业的资金配置。" },
-                    { title: "每月分红", desc: "基于您的投资表现，系统自动分配每月利润。" },
-                    { title: "市场策略", desc: "利用先进的市场策略和独家基金管理算法获取可靠的回报。" },
-                    { title: "安全信托金库", desc: "银行级安全标准、端到端数据加密以及严格的 KYC 身份认证审核。" }
+                    { title: "基金管理", desc: "我们的团队按照您选择的配套管理资金。" },
+                    { title: "每月股息", desc: "股息每月存入您的户口。" },
+                    { title: "基金表现", desc: "查看您所投资基金的每日与每月表现。" },
+                    { title: "户口安全", desc: "每位客户须通过身份验证，每次提款须输入 6 位数 PIN 码。" }
                 ]
             },
             process: {
                 title: "运作流程",
                 steps: [
-                    { title: "注册与验证", desc: "创建您的账户并完成我们安全可靠的 KYC 验证流程。" },
-                    { title: "存入资金", desc: "使用我们支持的无缝支付渠道为您的账户注入资金。" },
-                    { title: "选择配置", desc: "选择您的投资策略，让我们的专家团队负责接下来的基金管理。" },
-                    { title: "获取分红", desc: "利润将自动存入您的钱包，随时可供您自由提取。" }
+                    { title: "注册", desc: "开设户口，并以身份证或护照完成身份验证。" },
+                    { title: "存款", desc: "以 USDT 转账，然后上传收据。" },
+                    { title: "选择配套", desc: "您的存款金额决定您的配套与股息率。" },
+                    { title: "收取股息", desc: "股息每月入账，可随时提款。" }
                 ]
             },
             cta: {
-                join: "今天就加入 GV 资本信托",
-                desc: "迈向自动化财富管理的未来。",
-                btn: "免费创建账户"
+                join: "开设户口",
+                desc: "注册时需要现有客户的推荐码。",
+                btn: "立即注册"
             }
         }
     };
@@ -130,16 +127,16 @@ export default function HomeClient() {
                 <div className="animate-in fade-in slide-in-from-bottom-8 duration-1000 max-w-5xl mx-auto z-10">
                     <div className="mx-auto inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-gray-200 mb-8 backdrop-blur-md">
                         <span className="h-2 w-2 rounded-full bg-gv-gold animate-pulse"></span>
-                        <h2 className="text-[10px] sm:text-xs font-black uppercase tracking-[0.3em] text-gray-700">
+                        <h2 className="text-xs font-extrabold uppercase tracking-[0.3em] text-gray-700">
                             {t.hero.slogan}
                         </h2>
                     </div>
 
-                    <h1 className="mb-6 text-3xl md:text-4xl lg:text-5xl font-black uppercase tracking-tighter leading-tight text-gray-900">
+                    <h1 className="mb-6 text-sm font-extrabold uppercase tracking-tighter leading-tight text-gray-900">
                         <span className="block text-gray-900 uppercase">{t.hero.title}</span>
                     </h1>
                     
-                    <p className="mx-auto mb-10 max-w-2xl text-base sm:text-lg leading-relaxed text-gray-500 font-medium">
+                    <p className="mx-auto mb-10 max-w-2xl text-sm leading-relaxed text-gray-600 font-medium">
                         {t.hero.desc}
                     </p>
 
@@ -147,13 +144,13 @@ export default function HomeClient() {
                         <Link
                             href={targetLink}
                             style={{ opacity: authLoading ? 0.5 : 1 }}
-                            className="group w-full sm:w-auto relative inline-flex items-center justify-center overflow-hidden rounded-full bg-gv-gold px-10 py-4 text-sm font-black text-black transition-all hover:pr-14 active:scale-95 shadow-[0_0_40px_rgba(212,175,55,0.3)] hover:shadow-[0_0_60px_rgba(212,175,55,0.5)]"
+                            className="group w-full sm:w-auto relative inline-flex items-center justify-center overflow-hidden rounded-full bg-gv-gold px-10 py-4 text-sm font-extrabold text-white transition-all hover:pr-14 active:scale-95 shadow-[0_0_40px_rgba(127,100,10,0.3)] hover:shadow-[0_0_60px_rgba(127,100,10,0.5)]"
                         >
                             <span className="relative z-10 uppercase tracking-widest">{t.hero.btnStart}</span>
                             <ArrowRight className="absolute right-5 h-5 w-5 -translate-x-4 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                         </Link>
                         
-                        <a href="#about" className="w-full sm:w-auto rounded-full border border-gray-200 bg-white px-10 py-4 text-sm font-black text-gray-900 hover:bg-gray-100 transition-all active:scale-95 uppercase tracking-widest group flex items-center justify-center gap-2">
+                        <a href="#about" className="w-full sm:w-auto rounded-full border border-gray-200 bg-white px-10 py-4 text-sm font-extrabold text-gray-900 hover:bg-gray-100 transition-all active:scale-95 uppercase tracking-widest group flex items-center justify-center gap-2">
                             {t.hero.btnExplore}
                         </a>
                     </div>
@@ -164,34 +161,34 @@ export default function HomeClient() {
             <section id="about" className="py-24 relative z-10 bg-white border-y border-gray-200">
                 <div className="max-w-7xl mx-auto px-6 lg:px-12 grid lg:grid-cols-2 gap-16 items-center">
                     <div>
-                        <h3 className="text-gv-gold text-[10px] font-black uppercase tracking-[0.2em] mb-3">{t.about.title}</h3>
-                        <h2 className="text-2xl sm:text-3xl font-black mb-4 leading-tight">{t.about.subtitle}</h2>
-                        <p className="text-gray-500 text-lg mb-6 leading-relaxed">
+                        <h3 className="text-gv-gold text-xs font-extrabold uppercase tracking-[0.2em] mb-3">{t.about.title}</h3>
+                        <h2 className="text-sm font-extrabold mb-4 leading-tight">{t.about.subtitle}</h2>
+                        <p className="text-gray-600 text-sm mb-6 leading-relaxed">
                             {t.about.desc1}
                         </p>
-                        <p className="text-gray-500 text-lg leading-relaxed mb-10">
+                        <p className="text-gray-600 text-sm leading-relaxed mb-10">
                             {t.about.desc2}
                         </p>
                         
                         {/* Stats mini-grid */}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 pt-8 border-t border-gray-200">
                             <div>
-                                <div className="text-xl font-black text-gray-900 mb-0.5">10k+</div>
-                                <div className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">{t.about.stats.clients}</div>
+                                <div className="text-sm font-semibold text-gray-900 mb-0.5">4</div>
+                                <div className="text-xs text-gray-600 font-bold">{t.about.stats.clients}</div>
                             </div>
                             <div>
-                                <div className="text-xl font-black text-gray-900 mb-0.5">$50M+</div>
-                                <div className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">{t.about.stats.volume}</div>
+                                <div className="text-sm font-semibold text-gray-900 mb-0.5">{lang === "zh" ? "6 至 12 个月" : "6 to 12 months"}</div>
+                                <div className="text-xs text-gray-600 font-bold">{t.about.stats.volume}</div>
                             </div>
                             <div className="hidden sm:block">
-                                <div className="text-xl font-black text-gray-900 mb-0.5">99.9%</div>
-                                <div className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">{t.about.stats.uptime}</div>
+                                <div className="text-sm font-semibold text-gray-900 mb-0.5">{lang === "zh" ? "每月" : "Monthly"}</div>
+                                <div className="text-xs text-gray-600 font-bold">{t.about.stats.uptime}</div>
                             </div>
                         </div>
                     </div>
                     
                     <div className="relative">
-                        <div className="aspect-square rounded-[3rem] bg-gray-50 border border-gray-200 p-2 relative overflow-hidden flex items-center justify-center shadow-xl">
+                        <div className="aspect-square rounded-2xl bg-gray-50 border border-gray-200 p-2 relative overflow-hidden flex items-center justify-center shadow-xl">
                             {/* Decorative Central Element */}
                             <div className="relative h-64 w-64 rounded-full border border-gv-gold/30 flex items-center justify-center animate-[spin_60s_linear_infinite]">
                                 <div className="absolute h-full w-full rounded-full border-t-2 border-gv-gold/80 animate-[spin_10s_linear_infinite]"></div>
@@ -202,12 +199,12 @@ export default function HomeClient() {
                             
                             {/* Floating cards */}
                             <div className="absolute top-10 left-10 bg-white backdrop-blur-md border border-gray-200 p-4 rounded-2xl flex items-center gap-4 animate-[bounce_4s_infinite] shadow-lg">
-                                <div className="bg-green-500/20 p-2 rounded-lg text-green-400"><TrendingUp size={24} /></div>
-                                <div><div className="text-sm font-bold text-gray-900">Consistent</div><div className="text-xs text-gray-400">Growth</div></div>
+                                <div className="bg-green-500/20 p-2 rounded-lg text-green-700"><TrendingUp size={24} /></div>
+                                <div><div className="text-sm font-bold text-gray-900">{lang === "zh" ? "每月股息" : "Dividends"}</div><div className="text-xs text-gray-600">{lang === "zh" ? "存入户口" : "Paid monthly"}</div></div>
                             </div>
                             <div className="absolute bottom-10 right-10 bg-white backdrop-blur-md border border-gray-200 p-4 rounded-2xl flex items-center gap-4 animate-[bounce_5s_infinite_reverse] shadow-lg">
                                 <div className="bg-gv-gold/20 p-2 rounded-lg text-gv-gold"><ShieldCheck size={24} /></div>
-                                <div><div className="text-sm font-bold text-gray-900">Secured</div><div className="text-xs text-gray-400">Bank-Grade</div></div>
+                                <div><div className="text-sm font-bold text-gray-900">{lang === "zh" ? "PIN 码" : "6-digit PIN"}</div><div className="text-xs text-gray-600">{lang === "zh" ? "每次提款" : "For withdrawals"}</div></div>
                             </div>
                         </div>
                     </div>
@@ -217,18 +214,18 @@ export default function HomeClient() {
             {/* --- CORE OFFERINGS --- */}
             <section className="py-24 relative z-10 bg-[#FAFAF8]">
                 <div className="max-w-7xl mx-auto px-6 lg:px-12 text-center">
-                    <h2 className="text-2xl sm:text-3xl font-black mb-12">{t.services.title}</h2>
+                    <h2 className="text-sm font-extrabold mb-12">{t.services.title}</h2>
                     
                     <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
                         {t.services.items.map((item, idx) => {
                             const icons = [<Briefcase key={0} />, <BarChart3 key={1} />, <Activity key={2} />, <Lock key={3} />];
                             return (
-                                <div key={idx} className="group rounded-[2rem] border border-gray-200 bg-white p-8 text-left transition-all hover:bg-gray-50 hover:border-gv-gold/30 hover:-translate-y-2 duration-500">
+                                <div key={idx} className="group rounded-2xl border border-gray-200 bg-white p-6 text-left transition-all hover:bg-gray-50 hover:border-gv-gold/30 hover:-translate-y-2 duration-500">
                                     <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-gv-gold group-hover:bg-gv-gold/20 group-hover:scale-110 transition-all">
                                         {icons[idx]}
                                     </div>
-                                    <h3 className="mb-3 text-xl font-bold text-gray-900">{item.title}</h3>
-                                    <p className="text-gray-500 text-sm leading-relaxed">
+                                    <h3 className="mb-3 text-sm font-bold text-gray-900">{item.title}</h3>
+                                    <p className="text-gray-600 text-sm leading-relaxed">
                                         {item.desc}
                                     </p>
                                 </div>
@@ -242,7 +239,7 @@ export default function HomeClient() {
             <section className="py-24 relative z-10 bg-white border-y border-gray-200">
                 <div className="max-w-7xl mx-auto px-6 lg:px-12">
                     <div className="text-center max-w-2xl mx-auto mb-12">
-                        <h2 className="text-2xl sm:text-3xl font-black mb-4">{t.process.title}</h2>
+                        <h2 className="text-sm font-extrabold mb-4">{t.process.title}</h2>
                     </div>
                     
                     <div className="grid md:grid-cols-4 gap-8 relative">
@@ -251,11 +248,11 @@ export default function HomeClient() {
 
                         {t.process.steps.map((step, idx) => (
                             <div key={idx} className="relative z-10 flex flex-col items-center text-center">
-                                <div className="h-14 w-14 rounded-full bg-gray-50 border-2 border-gv-gold/50 flex items-center justify-center text-xl font-black text-gv-gold mb-6 shadow-[0_0_20px_rgba(212,175,55,0.2)]">
+                                <div className="h-14 w-14 rounded-full bg-gray-50 border-2 border-gv-gold/50 flex items-center justify-center text-sm font-semibold text-gv-gold mb-6 shadow-[0_0_20px_rgba(127,100,10,0.2)]">
                                     {idx + 1}
                                 </div>
-                                <h3 className="text-lg font-bold text-gray-900 mb-2">{step.title}</h3>
-                                <p className="text-gray-500 text-sm leading-relaxed px-4">{step.desc}</p>
+                                <h3 className="text-sm font-bold text-gray-900 mb-2">{step.title}</h3>
+                                <p className="text-gray-600 text-sm leading-relaxed px-4">{step.desc}</p>
                             </div>
                         ))}
                     </div>
@@ -269,12 +266,12 @@ export default function HomeClient() {
                 <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full max-w-5xl h-64 bg-gv-gold/10 blur-[100px] rounded-full"></div>
                 
                 <div className="max-w-4xl mx-auto px-6 text-center relative z-10">
-                    <h2 className="text-3xl sm:text-4xl font-black mb-4 uppercase tracking-tight">{t.cta.join}</h2>
-                    <p className="text-lg text-gray-500 mb-8">{t.cta.desc}</p>
+                    <h2 className="text-sm font-extrabold mb-4 uppercase tracking-tight">{t.cta.join}</h2>
+                    <p className="text-sm text-gray-600 mb-8">{t.cta.desc}</p>
                     <Link
                         href={targetLink}
                         style={{ opacity: authLoading ? 0.5 : 1 }}
-                        className="inline-flex items-center justify-center rounded-full bg-gv-gold px-12 py-5 text-sm font-black uppercase tracking-widest text-black transition-all hover:scale-105 active:scale-95 shadow-[0_0_30px_rgba(212,175,55,0.4)]"
+                        className="inline-flex items-center justify-center rounded-full bg-gv-gold px-12 py-3.5 text-sm font-extrabold uppercase tracking-widest text-white transition-all hover:scale-105 active:scale-95 shadow-[0_0_30px_rgba(127,100,10,0.4)]"
                     >
                         {t.cta.btn}
                     </Link>

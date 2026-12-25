@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ShieldCheck, AlertTriangle, CheckCircle2, FileText, X } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import Dialog from "@/components/Dialog";
 import {
     CURRENT_DEPOSIT_AGREEMENT_VERSION,
     DEPOSIT_AGREEMENT_TITLE,
@@ -36,34 +37,34 @@ export default function DepositAgreementModal({
             agreeLabel: "I have read, understood, and unconditionally accept the terms above.",
             nameLabel: "Type your full legal name (must match the name on your account)",
             namePlaceholder: "e.g. John Tan Wei Ming",
-            sign: "Sign & Continue",
-            submitting: "Recording signature…",
+            sign: "Sign and Continue",
+            submitting: "Saving…",
             mandatoryNotice:
-                "This agreement is required because your first deposit has been credited. Deposit and withdrawal actions are paused until you sign.",
+                "Your first deposit has been credited. Please sign this agreement before you make another deposit or withdrawal.",
             successTitle: "Agreement Signed",
-            successDesc: "Thank you. Your deposit and withdrawal access has been restored.",
+            successDesc: "Thank you. You can now make deposits and withdrawals.",
             close: "Close",
-            errorGeneric: "Could not record signature. Please try again.",
-            errorNoSession: "Your session has expired. Please log in again.",
-            viewOriginal: "View Original PDF",
+            errorGeneric: "Your signature was not saved. Please try again.",
+            errorNoSession: "You have been logged out. Please log in again.",
+            viewOriginal: "View Agreement (PDF)",
             viewOriginalLoading: "Opening…",
-            viewOriginalError: "Original PDF is not available right now.",
+            viewOriginalError: "The PDF is not available now. Please try again later.",
         },
         zh: {
             agreeLabel: "本人已阅读、理解并无条件接受上述全部条款。",
-            nameLabel: "请输入您的法定全名（须与账户登记名称一致）",
+            nameLabel: "请输入您的法定全名（须与户口登记姓名一致）",
             namePlaceholder: "例如：陈伟明",
             sign: "签署并继续",
-            submitting: "正在记录签名…",
-            mandatoryNotice: "您的首笔入金已到账，须签署本协议方可继续。在签署前，入金及提款功能已暂停。",
+            submitting: "保存中…",
+            mandatoryNotice: "您的首笔存款已入账。请先签署本协议，才能继续存款或提款。",
             successTitle: "签署成功",
-            successDesc: "感谢您。入金与提款权限已恢复。",
+            successDesc: "谢谢。您现在可以存款与提款。",
             close: "关闭",
-            errorGeneric: "无法记录签名，请重试。",
-            errorNoSession: "登录状态已过期，请重新登录。",
-            viewOriginal: "查看原版 PDF",
+            errorGeneric: "签名未能保存，请重试。",
+            errorNoSession: "您已被登出，请重新登入。",
+            viewOriginal: "查看协议 (PDF)",
             viewOriginalLoading: "正在打开…",
-            viewOriginalError: "原版 PDF 目前无法读取。",
+            viewOriginalError: "目前无法打开 PDF，请稍后再试。",
         },
     }[lang];
 
@@ -150,12 +151,12 @@ export default function DepositAgreementModal({
     };
 
     return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 sm:p-6 bg-gray-900/60 backdrop-blur-md animate-in fade-in duration-300">
-            <div className="bg-white border border-gray-200 rounded-[2rem] max-w-4xl w-full max-h-[95vh] overflow-hidden shadow-2xl relative flex flex-col">
+        <Dialog label={"Deposit agreement / 存款协议"} onClose={onClose ?? (() => {})}>
+            <div className="bg-white border border-gray-200 rounded-2xl max-w-4xl w-full max-h-[95vh] overflow-hidden shadow-2xl relative flex flex-col">
                 {onClose && (
                     <button
                         onClick={onClose}
-                        className="absolute top-4 right-4 z-10 p-2 rounded-full border border-gray-200 bg-white hover:bg-gray-100 transition-all text-gray-500"
+                        className="absolute top-4 right-4 z-10 p-2 rounded-full border border-gray-200 bg-white hover:bg-gray-100 transition-all text-gray-600"
                         aria-label={t.close}
                     >
                         <X className="h-4 w-4" />
@@ -169,10 +170,10 @@ export default function DepositAgreementModal({
                             <ShieldCheck className="h-5 w-5 text-gv-gold" />
                         </div>
                         <div className="min-w-0">
-                            <h2 className="text-base sm:text-lg font-black text-gray-900 uppercase tracking-tight truncate">
+                            <h2 className="text-sm font-extrabold text-gray-900 uppercase tracking-tight truncate">
                                 {DEPOSIT_AGREEMENT_TITLE[lang]}
                             </h2>
-                            <p className="text-[10px] sm:text-[11px] text-gray-500 font-medium truncate">
+                            <p className="text-xs text-gray-600 font-medium truncate">
                                 {DEPOSIT_AGREEMENT_SUBTITLE[lang]}
                             </p>
                         </div>
@@ -181,7 +182,7 @@ export default function DepositAgreementModal({
                         type="button"
                         onClick={handleViewOriginal}
                         disabled={viewingPdf}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 transition-all text-[10px] sm:text-[11px] font-black uppercase tracking-widest text-gray-700 disabled:opacity-50 shrink-0 self-start sm:self-auto"
+                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 transition-all text-xs font-extrabold uppercase tracking-widest text-gray-700 disabled:opacity-50 shrink-0 self-start sm:self-auto"
                     >
                         <FileText className="h-3.5 w-3.5 text-gv-gold" />
                         {viewingPdf ? t.viewOriginalLoading : t.viewOriginal}
@@ -196,8 +197,8 @@ export default function DepositAgreementModal({
                     {/* Agreement content */}
                     <div className="px-6 sm:px-10 py-6 text-gray-700 leading-relaxed">
                         <div className="mb-5 flex items-start gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl">
-                            <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-                            <p className="text-[11px] sm:text-xs text-amber-800 font-medium leading-relaxed">
+                            <AlertTriangle className="h-4 w-4 text-amber-700 mt-0.5 shrink-0" />
+                            <p className="text-xs text-amber-800 font-medium leading-relaxed">
                                 {t.mandatoryNotice}
                             </p>
                         </div>
@@ -206,11 +207,11 @@ export default function DepositAgreementModal({
 
                     {/* Sign block — inline at the bottom of the scroll */}
                     <div className="border-t border-gray-200 bg-gray-50 px-6 sm:px-10 py-6 space-y-4">
-                        <h3 className="text-sm font-black uppercase tracking-wider text-gray-900">
+                        <h3 className="text-sm font-extrabold uppercase tracking-wider text-gray-900">
                             {lang === "en" ? "Sign & Confirm" : "签署确认"}
                         </h3>
 
-                        <label className="flex items-start gap-3 text-[12px] sm:text-[13px] font-medium text-gray-900 cursor-pointer">
+                        <label className="flex items-start gap-3 text-xs sm:text-sm font-medium text-gray-900 cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={agreed}
@@ -221,42 +222,42 @@ export default function DepositAgreementModal({
                         </label>
 
                         <div>
-                            <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5">
+                            <label htmlFor="depositagreementmodal-field-1" className="block text-xs font-semibold text-gray-600 mb-1.5">
                                 {t.nameLabel}
                             </label>
-                            <input
+                            <input id="depositagreementmodal-field-1"
                                 type="text"
                                 value={signedName}
                                 onChange={(e) => setSignedName(e.target.value)}
                                 disabled={!agreed}
                                 placeholder={t.namePlaceholder}
-                                className={`w-full px-4 py-3 rounded-xl border bg-white text-sm font-serif italic tracking-wide text-gray-900 placeholder:text-gray-300 placeholder:not-italic placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-gv-gold/40 transition-all ${
+                                className={`w-full font-serif italic ${
                                     signedName.length > 0 && !nameMatches
                                         ? "border-red-300"
                                         : nameMatches
                                           ? "border-emerald-400"
-                                          : "border-gray-200"
+                                          : ""
                                 } disabled:opacity-50 disabled:cursor-not-allowed`}
                                 autoComplete="off"
                                 spellCheck={false}
                             />
                             {signedName.length > 0 && !nameMatches && (
-                                <p className="mt-1 text-[10px] text-red-500 font-medium">
+                                <p className="mt-1 text-xs text-red-700 font-medium">
                                     {lang === "en"
-                                        ? "Name does not match the legal name on your account."
-                                        : "签名与账户登记之法定姓名不符。"}
+                                        ? "This name does not match the name on your account."
+                                        : "姓名与户口登记姓名不符。"}
                                 </p>
                             )}
                         </div>
 
                         {error && (
-                            <p className="text-[11px] text-red-500 font-medium">{error}</p>
+                            <p className="text-xs text-red-700 font-medium">{error}</p>
                         )}
 
                         <button
                             onClick={handleSign}
                             disabled={!canSubmit}
-                            className="w-full bg-slate-900 text-gv-gold font-black py-4 rounded-2xl uppercase tracking-[0.2em] text-sm shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all disabled:opacity-40 disabled:hover:translate-y-0 flex items-center justify-center gap-2"
+                            className="w-full bg-slate-900 text-white font-extrabold py-4 rounded-2xl uppercase tracking-[0.2em] text-sm shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all disabled:opacity-40 disabled:hover:translate-y-0 flex items-center justify-center gap-2"
                         >
                             {submitting ? (
                                 <>
@@ -273,6 +274,6 @@ export default function DepositAgreementModal({
                     </div>
                 </div>
             </div>
-        </div>
+        </Dialog>
     );
 }

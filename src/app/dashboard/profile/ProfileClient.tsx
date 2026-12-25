@@ -1,13 +1,20 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useUser } from "@/providers/UserProvider";
-import { supabase } from "@/lib/supabaseClient";
-import { ArrowLeft, FileText, Download } from "lucide-react";
+import { Download, FileText, Landmark, Plus, ShieldCheck, Trash2, Wallet, UserRound } from "lucide-react";
+import { confirmAction, notify } from "@/components/Feedback";
+import IconButton from "@/components/IconButton";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
 import { formatDateTime } from "@/lib/dateUtils";
+import { payoutMethods, VERIFIED_BANK, type PayoutMethod } from "@/lib/payoutMethods";
+import { supabase } from "@/lib/supabaseClient";
+import { useUser } from "@/providers/UserProvider";
+import { listText } from "../MyDetails";
+import { EMPLOYMENTS, INDUSTRIES, countryName, labelOf } from "@/app/verify/options";
+import AddAccount from "./AddAccount";
 
-interface SignedAgreementRow {
+interface SignedAgreement {
     id: string;
     agreement_version: string;
     signed_name: string;
@@ -15,23 +22,15 @@ interface SignedAgreementRow {
     signature_certificate_path: string | null;
 }
 
+const card = "min-w-0 rounded-2xl border border-gray-200 bg-white p-3 sm:p-4";
+
 export default function ProfileClient({ lang }: { lang: "en" | "zh" }) {
-    const router = useRouter();
-    const { userProfile: user, withdrawalMethods, loading, refreshData } = useUser();
-    const [viewDocumentUrl, setViewDocumentUrl] = useState<string | null>(null);
-    const [isAddMethodOpen, setIsAddMethodOpen] = useState(false);
-    const [newMethod, setNewMethod] = useState({
-        type: 'BANK' as 'BANK' | 'USDT',
-        bank_name: '',
-        account_number: '',
-        bank_account_holder: '',
-        usdt_address: '',
-        usdt_network: 'TRC20',
-        is_default: false
-    });
-    const [isSaving, setIsSaving] = useState(false);
-    const [signedAgreements, setSignedAgreements] = useState<SignedAgreementRow[]>([]);
-    const [agreementPdfLoading, setAgreementPdfLoading] = useState<string | null>(null);
+    const zh = lang === "zh";
+    const { userProfile: user, withdrawalMethods, refreshData } = useUser();
+    const [adding, setAdding] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [agreements, setAgreements] = useState<SignedAgreement[]>([]);
+    const [opening, setOpening] = useState<string | null>(null);
 
     useEffect(() => {
         if (!user?.id) return;
@@ -44,559 +43,154 @@ export default function ProfileClient({ lang }: { lang: "en" | "zh" }) {
                 .neq("agreement_version", "grandfathered_v0")
                 .order("signed_at", { ascending: false });
             if (cancelled) return;
-            if (error) {
-                console.error("[profile] fetch agreements:", error);
-                return;
-            }
-            setSignedAgreements((data as SignedAgreementRow[]) || []);
+            if (error) return console.error("[profile] fetch agreements:", error);
+            setAgreements((data as SignedAgreement[]) || []);
         })();
-        return () => {
-            cancelled = true;
-        };
+        return () => { cancelled = true; };
     }, [user?.id]);
 
-    const openAgreementPdf = async (
-        kind: "master" | "certificate",
-        version: string,
-        rowId: string,
-    ) => {
-        const tag = `${rowId}:${kind}`;
-        if (agreementPdfLoading) return;
-        setAgreementPdfLoading(tag);
+    if (!user) return <PageSkeleton />;
+
+    const openPdf = async (kind: "master" | "certificate", row: SignedAgreement) => {
+        if (opening) return;
+        setOpening(`${row.id}:${kind}`);
         try {
-            const { data: sessionData } = await supabase.auth.getSession();
-            const accessToken = sessionData?.session?.access_token;
-            if (!accessToken) {
-                alert(lang === "en" ? "Session expired. Please log in again." : "登录状态已过期，请重新登录。");
-                return;
-            }
-            const res = await fetch(
-                `/api/agreements/pdf-url?type=${kind}&version=${encodeURIComponent(version)}`,
-                { headers: { Authorization: `Bearer ${accessToken}` } },
-            );
+            const { data } = await supabase.auth.getSession();
+            const token = data?.session?.access_token;
+            if (!token) return notify(zh ? "登入状态已过期，请重新登入。" : "Session expired. Please log in again.");
+            const res = await fetch(`/api/agreements/pdf-url?type=${kind}&version=${encodeURIComponent(row.agreement_version)}`, { headers: { Authorization: `Bearer ${token}` } });
             const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json?.url) {
-                alert(json?.error || (lang === "en" ? "Could not open document." : "无法打开文件。"));
-                return;
-            }
+            if (!res.ok || !json?.url) return notify(zh ? "无法打开文件。" : json?.error || "Could not open document.");
             window.open(json.url, "_blank", "noopener,noreferrer");
-        } catch (err: any) {
-            alert(err?.message || (lang === "en" ? "Could not open document." : "无法打开文件。"));
+        } catch {
+            notify(zh ? "无法打开文件。" : "Could not open document.");
         } finally {
-            setAgreementPdfLoading(null);
+            setOpening(null);
         }
     };
 
-    const malaysianBanks = [
-        "Maybank", "CIMB Bank", "Public Bank", "RHB Bank", "Hong Leong Bank", 
-        "AmBank", "UOB Malaysia", "OCBC Bank Malaysia", "HSBC Bank Malaysia", 
-        "Bank Islam Malaysia", "Affin Bank", "Alliance Bank", "Standard Chartered Malaysia", 
-        "MBSB Bank", "Bank Rakyat", "Bank Muamalat", "Other"
+    const methods = payoutMethods(user, withdrawalMethods);
+    const change = async (request: PromiseLike<{ error: unknown }>, done: string) => {
+        setBusy(true);
+        const { error } = await request;
+        setBusy(false);
+        if (error) {
+            console.error("[profile] withdrawal account:", error);
+            return notify(zh ? "更改未能保存，请重试。" : "The change was not saved. Please try again.");
+        }
+        notify(done, "success");
+        refreshData();
+    };
+    // The verified bank account is the main one when no other account is chosen.
+    const makeMain = (m: PayoutMethod) => {
+        const table = supabase.from("withdrawal_methods");
+        return change(m.id === VERIFIED_BANK
+            ? table.update({ is_default: false }).eq("user_id", user.id).eq("is_default", true)
+            : table.update({ is_default: true }).eq("id", m.id), zh ? "主要提款户口已更改" : "Main withdrawal account changed");
+    };
+    const remove = async (m: PayoutMethod) => {
+        const ok = await confirmAction({
+            title: zh ? "删除此提款户口？" : "Remove this withdrawal account?",
+            rows: [[m.name, m.kind === "BANK" ? `•••• ${m.number.slice(-4)}` : `${m.number.slice(0, 6)}…${m.number.slice(-6)}`]],
+            confirmLabel: zh ? "删除" : "Remove",
+            danger: true,
+        });
+        if (ok) await change(supabase.from("withdrawal_methods").delete().eq("id", m.id), zh ? "提款户口已删除" : "Withdrawal account removed");
+    };
+
+    const name = user.fullName || user.username || "";
+    const kyc = user.kyc_data ?? {};
+    const gender = user.gender === "Male" ? (zh ? "男" : "Male") : user.gender === "Female" ? (zh ? "女" : "Female") : user.gender;
+    const groups: [title: string, rows: [label: string, value: string | null | undefined][]][] = [
+        [zh ? "个人信息" : "Personal details", [
+            [zh ? "姓名" : "Full name", name],
+            [zh ? "性别" : "Gender", gender],
+            [zh ? "电话号码" : "Phone number", user.phone || kyc.phone],
+            [zh ? "国家" : "Country", countryName(user.country || kyc.country, lang)],
+        ]],
+        [zh ? "职业与资金来源" : "Employment and source of funds", [
+            user.occupation ? [zh ? "职业" : "Occupation", user.occupation] : [zh ? "就业状态" : "Employment status", labelOf(EMPLOYMENTS, user.employment_status || kyc.employment_status, lang)],
+            [zh ? "行业" : "Industry", labelOf(INDUSTRIES, user.industry || kyc.industry, lang)],
+            [zh ? "资金来源" : "Source of funds", listText(user.source_of_wealth ?? kyc.source_of_wealth, lang)],
+            [zh ? "风险声明" : "Risk declaration", user.risk_profile || ((user.risk_acknowledged ?? kyc.risk_acknowledged) ? (zh ? "已接受" : "Accepted") : "")],
+        ]],
     ];
 
-    const t = {
-        en: {
-            profileTitle: "Account Profile",
-            profileSubtitle: "Manage your institutional identity and verify your information.",
-            personalInfo: "Personal Information",
-            fullName: "Full Name",
-            username: "Username",
-            gender: "Gender",
-            male: "Male",
-            female: "Female",
-            email: "Email Address",
-            phone: "Phone Number",
-            country: "Country",
-            compliance: "Compliance & Industry",
-            occupation: "Occupation",
-            industry: "Industry",
-            wealthSource: "Source of Wealth",
-            riskProfile: "Risk Profile",
-            bankDetails: "Banking Information",
-            bankName: "Bank Name",
-            accNumber: "Account Number",
-            accHolder: "Account Holder Name",
-            bankStatement: "Bank Statement",
-            viewStatement: "View Document",
-            signedAgreements: "Signed Agreements",
-            signedAgreementsDesc: "Records of each Client Agreement you have electronically signed.",
-            noAgreements: "No signed agreements on record.",
-            agreementVersion: "Version",
-            signedOn: "Signed on",
-            signedAs: "Signed as",
-            viewOriginal: "View Original PDF",
-            downloadCertificate: "Download Signature Certificate",
-            opening: "Opening…",
-        },
-        zh: {
-            profileTitle: "个人资料",
-            profileSubtitle: "管理您的机构身份并验证您的信息。",
-            personalInfo: "个人信息",
-            fullName: "姓名",
-            username: "用户名",
-            gender: "性别",
-            male: "男",
-            female: "女",
-            email: "电子邮件",
-            phone: "电话号码",
-            country: "国家",
-            compliance: "合规与行业",
-            occupation: "职业",
-            industry: "行业",
-            wealthSource: "财富来源",
-            riskProfile: "风险概况",
-            bankDetails: "银行信息",
-            bankName: "银行名称",
-            accNumber: "账号",
-            accHolder: "开户人姓名",
-            bankStatement: "银行账单",
-            viewStatement: "查看文档",
-            signedAgreements: "已签署协议",
-            signedAgreementsDesc: "您已电子签署的每一份客户协议记录。",
-            noAgreements: "尚无已签署协议记录。",
-            agreementVersion: "版本",
-            signedOn: "签署日期",
-            signedAs: "签署人",
-            viewOriginal: "查看原版 PDF",
-            downloadCertificate: "下载签名证书",
-            opening: "正在打开…",
-        }
-    }[lang];
-
-    const viewStatement = async () => {
-        if (!user?.bank_statement_url) return;
-        const { data, error } = await supabase.storage.from('agreements').createSignedUrl(user.bank_statement_url, 3600);
-        if (data?.signedUrl) setViewDocumentUrl(data.signedUrl);
-        else alert("Could not generate secure link.");
-    };
-
-    const handleSaveMethod = async () => {
-        if (!user?.id) return;
-        setIsSaving(true);
-        try {
-            const { error } = await supabase
-                .from('withdrawal_methods')
-                .insert([{
-                    user_id: user.id,
-                    ...newMethod,
-                    is_default: withdrawalMethods.length === 0 ? true : newMethod.is_default
-                }]);
-            
-            if (error) throw error;
-            setIsAddMethodOpen(false);
-            refreshData();
-            setNewMethod({
-                type: 'BANK', bank_name: '', account_number: '', bank_account_holder: '', 
-                usdt_address: '', usdt_network: 'TRC20', is_default: false
-            });
-        } catch (err: any) {
-            alert(err.message);
-        } finally {
-            setIsSaving(false);
-        }
-    };
-
-    const handleDeleteMethod = async (id: string) => {
-        if (!confirm("Are you sure you want to remove this withdrawal method?")) return;
-        try {
-            const { error } = await supabase
-                .from('withdrawal_methods')
-                .delete()
-                .eq('id', id);
-            if (error) throw error;
-            refreshData();
-        } catch (err: any) {
-            alert(err.message);
-        }
-    };
-
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>;
-
     return (
-        <div className="space-y-12 animate-in fade-in duration-700 pb-20">
-            {/* Standard Header */}
-            <div className="flex items-center gap-6">
-                <button 
-                    onClick={() => router.push(`/dashboard?lang=${lang}`)}
-                    className="h-12 w-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-gv-gold transition-all shadow-sm hover:shadow-md"
-                >
-                    <ArrowLeft className="h-6 w-6" />
-                </button>
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-gray-900 uppercase tracking-tighter leading-none">{t.profileTitle}</h1>
-                    <p className="text-gray-400 text-sm font-medium">{t.profileSubtitle}</p>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-gray-600 animate-in fade-in duration-300">
+            <section className={`${card} flex flex-wrap items-center gap-3`}>
+                <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gv-gold/10 text-gv-gold"><UserRound className="h-5 w-5" /></span>
+                <div className="min-w-0 flex-1 basis-40">
+                    <div className="flex items-center gap-2"><h1 className="min-w-0 break-words text-sm font-semibold text-gray-900">{name}</h1><InfoTip text={zh ? "您可在此添加或删除提款户口。如要更改姓名、电话号码或已验证的银行户口，请联系我们。" : "You can add or remove withdrawal accounts here. To change your name, phone number or verified bank account, please contact us."} /></div>
+                    <p className="break-words">@{user.username}</p>
+                    <p className="break-all">{user.email}</p>
                 </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                {/* Personal Information */}
-                <div className="bg-gray-50 border border-gray-200 p-8 rounded-3xl shadow-2xl relative overflow-hidden group">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gv-gold/5 blur-[50px] -translate-y-1/2 translate-x-1/2"></div>
-                    <div className="relative z-10 space-y-8">
-                        <h3 className="text-lg font-bold uppercase tracking-tight text-gv-gold flex items-center gap-3">
-                            <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                            {t.personalInfo}
-                        </h3>
-                        <div className="grid gap-6">
-                            {[
-                                { label: t.fullName, value: user?.fullName },
-                                { label: t.username, value: `@${user?.username}` },
-                                { label: t.gender, value: user?.gender === "Male" ? t.male : user?.gender === "Female" ? t.female : user?.gender },
-                                { label: t.email, value: user?.email },
-                            ].map((item, i) => (
-                                <div key={i} className="space-y-1">
-                                    <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">{item.label}</p>
-                                    <p className="text-base font-semibold text-gray-900 tracking-tight">{item.value || "-"}</p>
-                                </div>
+                {user.kyc_status === "Verified" && <p className="flex items-center gap-1.5 font-semibold text-emerald-800"><ShieldCheck aria-hidden className="h-4 w-4" strokeWidth={1.75} />{zh ? "身份已验证" : "Identity verified"}</p>}
+            </section>
+
+            <section aria-labelledby="accounts-title">
+                <h2 id="accounts-title" className="mb-2 text-sm font-semibold text-gray-900">{zh ? "提款户口" : "Withdrawal accounts"}</h2>
+                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {methods.map((m) => (
+                        <li key={m.id} className={`flex min-h-36 min-w-0 flex-col justify-between gap-3 rounded-2xl p-4 text-gray-200 ${m.kind === "BANK" ? "bg-slate-900" : "bg-green-900"}`}>
+                            <div className="flex items-start gap-2">
+                                {m.kind === "BANK" ? <Landmark aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} /> : <Wallet aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />}
+                                <p className="min-w-0 flex-1 break-words font-semibold text-white">{m.name}</p>
+                                {m.main && <span className="shrink-0 rounded-full bg-white px-2 py-0.5 font-semibold text-gv-gold">{zh ? "主要" : "Main"}</span>}
+                            </div>
+                            <div>
+                                {m.kind === "BANK"
+                                    ? <p className="text-sm font-semibold tabular-nums text-white"><span aria-hidden>•••• •••• </span><span className="sr-only">{zh ? "户口号码末四位 " : "Account number ending "}</span>{m.number.slice(-4)}</p>
+                                    : <p className="break-all font-semibold text-white">{m.number}</p>}
+                                {m.holder && <p className="mt-0.5 break-words">{m.holder}</p>}
+                            </div>
+                            <div className="flex min-h-11 items-center justify-between gap-2 lg:min-h-8">
+                                {m.main ? <span>{zh ? "提款时预选" : "Selected first when you withdraw"}</span>
+                                    : <button type="button" disabled={busy} onClick={() => makeMain(m)} className="nav-press min-h-11 rounded-lg border border-white/40 px-3 font-semibold text-white hover:bg-white/10 disabled:opacity-40 lg:min-h-8">{zh ? "设为主要" : "Make main"}</button>}
+                                {m.verified ? <span className="flex items-center gap-1"><ShieldCheck aria-hidden className="h-4 w-4" strokeWidth={1.75} />{zh ? "已验证" : "Verified"}</span>
+                                    : <IconButton icon={Trash2} label={zh ? "删除" : "Remove"} disabled={busy} onClick={() => remove(m)} />}
+                            </div>
+                        </li>
+                    ))}
+                    <li className="min-w-0">
+                        <button type="button" onClick={() => setAdding(true)} className="nav-press flex h-full min-h-14 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-gray-400 bg-white font-semibold text-gray-700 hover:border-gv-gold hover:text-gv-gold"><Plus aria-hidden className="h-4 w-4" />{zh ? "添加户口" : "Add account"}</button>
+                    </li>
+                </ul>
+            </section>
+
+            <div className="grid gap-3 md:grid-cols-2">
+                {groups.map(([title, rows]) => (
+                    <section key={title} className={card}>
+                        <h2 className="mb-1 text-sm font-semibold text-gray-900">{title}</h2>
+                        <dl className="divide-y divide-gray-100">
+                            {rows.map(([label, value]) => (
+                                <div key={label} className="flex justify-between gap-3 py-2"><dt className="shrink-0">{label}</dt><dd className="min-w-0 break-words text-right font-semibold text-gray-900">{value || "-"}</dd></div>
                             ))}
-                            <div className="grid grid-cols-2 gap-6">
-                                <div className="space-y-1">
-                                    <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">{t.phone}</p>
-                                    <p className="text-base font-semibold text-gray-900 tracking-tight">{user?.phone || "-"}</p>
-                                </div>
-                                <div className="space-y-1">
-                                    <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">{t.country}</p>
-                                    <p className="text-base font-semibold text-gray-900 tracking-tight">{user?.country || "-"}</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Compliance */}
-                <div className="bg-gray-50 border border-gray-200 p-8 rounded-3xl shadow-2xl relative overflow-hidden group">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-gv-gold/5 blur-[50px] -translate-y-1/2 translate-x-1/2"></div>
-                    <div className="relative z-10 space-y-8">
-                        <h3 className="text-lg font-bold uppercase tracking-tight text-gv-gold flex items-center gap-3">
-                            <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
-                            {t.compliance}
-                        </h3>
-                        <div className="grid gap-6">
-                            {[
-                                { label: t.occupation, value: user?.occupation },
-                                { label: t.industry, value: user?.industry },
-                                { 
-                                    label: t.wealthSource, 
-                                    value: (() => {
-                                        const val = user?.source_of_wealth;
-                                        if (!val) return "-";
-                                        if (Array.isArray(val)) return val.join(", ");
-                                        try {
-                                            const parsed = JSON.parse(val);
-                                            if (Array.isArray(parsed)) return parsed.join(", ");
-                                        } catch (e) {}
-                                        return val;
-                                    })()
-                                },
-                                { label: t.riskProfile, value: user?.risk_profile === "Moderate" ? "40%" : (user?.risk_profile || "-"), className: "text-emerald-400" },
-                            ].map((item, i) => (
-                                <div key={i} className="space-y-1">
-                                    <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">{item.label}</p>
-                                    <p className={`text-base font-semibold tracking-tight ${item.className || "text-gray-900"}`}>{item.value || "-"}</p>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
+                        </dl>
+                    </section>
+                ))}
             </div>
 
-            {/* Withdrawal Methods Manager */}
-            <div className="bg-white border border-gray-200 p-8 rounded-3xl shadow-2xl relative overflow-hidden group">
-                <div className="absolute top-0 right-0 w-64 h-64 bg-gv-gold/5 blur-[100px] -translate-y-1/2 translate-x-1/2"></div>
-                <div className="relative z-10 space-y-8">
-                    <div className="flex justify-between items-center">
-                        <h3 className="text-lg font-bold uppercase tracking-tight text-gv-gold flex items-center gap-3">
-                            <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 00-3 3z" /></svg>
-                            {lang === 'en' ? 'Withdrawal Methods' : '提款方式'}
-                        </h3>
-                        <button 
-                            onClick={() => setIsAddMethodOpen(true)}
-                            className="bg-slate-900 text-gv-gold px-6 py-2.5 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all shadow-xl flex items-center gap-2"
-                        >
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path d="M12 4v16m8-8H4" /></svg>
-                            {lang === 'en' ? 'Add New Method' : '添加提款方式'}
-                        </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {withdrawalMethods && withdrawalMethods.length > 0 ? (
-                            withdrawalMethods.map((method: any) => (
-                                <div key={method.id} className="bg-gray-50 border border-gray-200 p-6 rounded-2xl relative group/item hover:border-gv-gold/30 transition-all">
-                                    <div className="flex justify-between items-start mb-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className={`h-10 w-10 rounded-full flex items-center justify-center ${method.type === 'BANK' ? 'bg-blue-100 text-blue-600' : 'bg-emerald-100 text-emerald-600'}`}>
-                                                {method.type === 'BANK' ? (
-                                                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 00-3 3z" /></svg>
-                                                ) : (
-                                                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                                                )}
-                                            </div>
-                                            <div>
-                                                <p className="text-xs font-black text-gray-900 uppercase">{method.type === 'BANK' ? method.bank_name : 'USDT TRC20'}</p>
-                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">{method.type === 'BANK' ? t.bankDetails : 'Stablecoin Payout'}</p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            {method.is_default && (
-                                                <span className="bg-gv-gold/10 text-gv-gold text-[8px] font-black px-2 py-0.5 rounded-full uppercase tracking-tighter">Default</span>
-                                            )}
-                                            <button 
-                                                onClick={() => handleDeleteMethod(method.id)}
-                                                className="text-gray-300 hover:text-red-500 transition-colors"
-                                            >
-                                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div className="space-y-4">
-                                        <div className="space-y-1">
-                                            <p className="text-[8px] font-black text-gray-400 uppercase tracking-widest">{method.type === 'BANK' ? t.accNumber : 'Wallet Address'}</p>
-                                            <p className="text-sm font-bold text-gray-900 font-mono tracking-tight break-all">
-                                                {method.type === 'BANK' ? `**** **** ${method.account_number.slice(-4)}` : method.usdt_address}
-                                            </p>
-                                        </div>
-                                        {method.type === 'BANK' && (
-                                            <div className="space-y-1">
-                                                <p className="text-[8px] font-black text-gray-400 uppercase tracking-widest">{t.accHolder}</p>
-                                                <p className="text-xs font-bold text-gray-900 uppercase tracking-tight">{method.bank_account_holder}</p>
-                                            </div>
-                                        )}
-                                    </div>
+            <section className={card}>
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900">{zh ? "已签署协议" : "Signed agreements"}<InfoTip text={zh ? "您已在线签署的客户协议。" : "Client agreements you have signed online."} /></h2>
+                {agreements.length === 0 ? <p className="py-6 text-center">{zh ? "暂无已签署协议。" : "No signed agreements yet."}</p> : (
+                    <ul className="mt-1 divide-y divide-gray-100">
+                        {agreements.map((row) => (
+                            <li key={row.id} className="flex flex-wrap items-center gap-3 py-3">
+                                <FileText aria-hidden className="h-5 w-5 shrink-0 text-gv-gold" strokeWidth={1.75} />
+                                <div className="min-w-0 flex-1 basis-40">
+                                    <p className="break-words font-semibold text-gray-900">{zh ? "客户协议，版本 " : "Client agreement, version "}{row.agreement_version}</p>
+                                    <p className="break-words">{zh ? `签署人：${row.signed_name}，${formatDateTime(row.signed_at)}` : `Signed by ${row.signed_name}, ${formatDateTime(row.signed_at)}`}</p>
                                 </div>
-                            ))
-                        ) : (
-                            <div className="col-span-full py-12 flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-[32px] bg-gray-50/50">
-                                <div className="h-16 w-16 bg-gray-100 rounded-full flex items-center justify-center text-gray-300 mb-4">
-                                    <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 00-3 3z" /></svg>
-                                </div>
-                                <p className="text-xs font-black text-gray-400 uppercase tracking-widest">{lang === 'en' ? 'No withdrawal methods added yet' : '尚未添加提款方式'}</p>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </div>
+                                <button type="button" disabled={!!opening} onClick={() => openPdf("master", row)} className="nav-press min-h-11 rounded-lg border border-gray-300 bg-white px-3 font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 lg:min-h-8">{opening === `${row.id}:master` ? (zh ? "正在打开…" : "Opening…") : (zh ? "查看协议 (PDF)" : "View agreement (PDF)")}</button>
+                                {row.signature_certificate_path && <IconButton icon={Download} label={zh ? "下载签署记录" : "Download signing record"} disabled={!!opening} onClick={() => openPdf("certificate", row)} />}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
 
-            {/* Signed Agreements */}
-            <div className="bg-white border border-gray-200 p-8 rounded-3xl shadow-2xl relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-64 h-64 bg-gv-gold/5 blur-[100px] -translate-y-1/2 translate-x-1/2"></div>
-                <div className="relative z-10 space-y-6">
-                    <div className="space-y-1">
-                        <h3 className="text-lg font-bold uppercase tracking-tight text-gv-gold flex items-center gap-3">
-                            <FileText className="h-6 w-6" />
-                            {t.signedAgreements}
-                        </h3>
-                        <p className="text-xs text-gray-400 font-medium">{t.signedAgreementsDesc}</p>
-                    </div>
-
-                    {signedAgreements.length === 0 ? (
-                        <div className="py-10 flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-[24px] bg-gray-50/50">
-                            <div className="h-12 w-12 bg-gray-100 rounded-full flex items-center justify-center text-gray-300 mb-3">
-                                <FileText className="h-6 w-6" />
-                            </div>
-                            <p className="text-xs font-black text-gray-400 uppercase tracking-widest">
-                                {t.noAgreements}
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="space-y-3">
-                            {signedAgreements.map((row) => {
-                                const masterTag = `${row.id}:master`;
-                                const certTag = `${row.id}:certificate`;
-                                const isMasterLoading = agreementPdfLoading === masterTag;
-                                const isCertLoading = agreementPdfLoading === certTag;
-                                return (
-                                    <div
-                                        key={row.id}
-                                        className="bg-gray-50 border border-gray-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                                    >
-                                        <div className="space-y-2 min-w-0">
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <span className="bg-gv-gold/10 text-gv-gold text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-widest">
-                                                    {t.agreementVersion} {row.agreement_version}
-                                                </span>
-                                                <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                                                    {t.signedOn} {formatDateTime(row.signed_at)}
-                                                </span>
-                                            </div>
-                                            <p className="text-[11px] text-gray-500">
-                                                <span className="font-black uppercase tracking-widest">{t.signedAs}: </span>
-                                                <span className="font-serif italic text-gray-900">{row.signed_name}</span>
-                                            </p>
-                                        </div>
-                                        <div className="flex flex-col sm:flex-row gap-2 shrink-0">
-                                            <button
-                                                onClick={() => openAgreementPdf("master", row.agreement_version, row.id)}
-                                                disabled={!!agreementPdfLoading}
-                                                className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 transition-all text-[10px] font-black uppercase tracking-widest text-gray-700 disabled:opacity-50 whitespace-nowrap"
-                                            >
-                                                <FileText className="h-3.5 w-3.5 text-gv-gold" />
-                                                {isMasterLoading ? t.opening : t.viewOriginal}
-                                            </button>
-                                            {row.signature_certificate_path && (
-                                                <button
-                                                    onClick={() => openAgreementPdf("certificate", row.agreement_version, row.id)}
-                                                    disabled={!!agreementPdfLoading}
-                                                    className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-black transition-all text-[10px] font-black uppercase tracking-widest text-gv-gold disabled:opacity-50 whitespace-nowrap"
-                                                >
-                                                    <Download className="h-3.5 w-3.5" />
-                                                    {isCertLoading ? t.opening : t.downloadCertificate}
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    )}
-                </div>
-            </div>
-
-            {/* Document Viewer Modal */}
-            {viewDocumentUrl && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-xl p-4 md:p-12 animate-in fade-in duration-300">
-                    <button 
-                        onClick={() => setViewDocumentUrl(null)}
-                        className="absolute top-8 right-8 text-white/50 hover:text-white transition-colors p-2 hover:bg-white/10 rounded-full z-[110]"
-                    >
-                        <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                    </button>
-                    <div className="w-full h-full max-w-6xl relative overflow-hidden rounded-[32px] border border-white/10 bg-[#0A0A0A] shadow-2xl flex flex-col">
-                        <div className="p-6 border-b border-white/5 flex justify-between items-center bg-zinc-900/50">
-                            <h3 className="text-white font-black uppercase tracking-widest text-xs flex items-center gap-2">
-                                <div className="h-1.5 w-1.5 rounded-full bg-gv-gold animate-pulse"></div>
-                                {t.bankStatement}
-                            </h3>
-                            <a 
-                                href={viewDocumentUrl || undefined} 
-                                download 
-                                className="text-[10px] font-black uppercase tracking-widest text-gv-gold hover:text-white transition-colors"
-                            >
-                                Download Original
-                            </a>
-                        </div>
-                        <div className="flex-1 overflow-hidden relative group">
-                            <iframe 
-                                src={viewDocumentUrl || undefined} 
-                                className="w-full h-full border-none bg-white rounded-b-[32px]"
-                                title="Document Viewer"
-                            />
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Add Method Modal */}
-            {isAddMethodOpen && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 animate-in fade-in duration-300">
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={() => !isSaving && setIsAddMethodOpen(false)}></div>
-                    <div className="bg-white w-full max-w-lg rounded-[32px] p-8 relative z-20 shadow-2xl border border-gray-100 animate-in zoom-in-95 duration-300">
-                        <div className="flex justify-between items-center mb-8">
-                            <h3 className="text-xl font-black text-gray-900 uppercase tracking-tighter">
-                                {lang === 'en' ? 'Add Payout Destination' : '添加提款目标'}
-                            </h3>
-                            <button onClick={() => setIsAddMethodOpen(false)} className="text-gray-400 hover:text-gray-900 transition-colors">
-                                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path d="M6 18L18 6M6 6l12 12" /></svg>
-                            </button>
-                        </div>
-
-                        <div className="space-y-6">
-                            {/* Method Type Toggle */}
-                            <div className="bg-gray-100 p-1 rounded-2xl flex gap-1">
-                                <button 
-                                    onClick={() => setNewMethod({...newMethod, type: 'BANK'})}
-                                    className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${newMethod.type === 'BANK' ? 'bg-white text-slate-900 shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
-                                >
-                                    Bank Account
-                                </button>
-                                <button 
-                                    onClick={() => setNewMethod({...newMethod, type: 'USDT'})}
-                                    className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${newMethod.type === 'USDT' ? 'bg-white text-slate-900 shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
-                                >
-                                    USDT (TRC20)
-                                </button>
-                            </div>
-
-                            {newMethod.type === 'BANK' ? (
-                                <div className="space-y-4">
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Bank Name</label>
-                                        <select 
-                                            value={newMethod.bank_name}
-                                            onChange={(e) => setNewMethod({...newMethod, bank_name: e.target.value})}
-                                            className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-5 py-4 text-sm font-bold focus:outline-none focus:border-gv-gold transition-all"
-                                        >
-                                            <option value="">{lang === 'en' ? 'Select Bank...' : '选择银行...'}</option>
-                                            {malaysianBanks.map(bank => <option key={bank} value={bank}>{bank}</option>)}
-                                        </select>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Account Number</label>
-                                        <input 
-                                            type="text"
-                                            value={newMethod.account_number}
-                                            onChange={(e) => setNewMethod({...newMethod, account_number: e.target.value})}
-                                            placeholder="XXXX-XXXX-XXXX"
-                                            className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-5 py-4 text-sm font-bold focus:outline-none focus:border-gv-gold transition-all"
-                                        />
-                                    </div>
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Account Holder Name</label>
-                                        <input 
-                                            type="text"
-                                            value={newMethod.bank_account_holder}
-                                            onChange={(e) => setNewMethod({...newMethod, bank_account_holder: e.target.value})}
-                                            placeholder="As per bank records"
-                                            className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-5 py-4 text-sm font-bold focus:outline-none focus:border-gv-gold transition-all"
-                                        />
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="space-y-4">
-                                    <div className="space-y-1">
-                                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">USDT Wallet Address (TRC20)</label>
-                                        <input 
-                                            type="text"
-                                            value={newMethod.usdt_address}
-                                            onChange={(e) => setNewMethod({...newMethod, usdt_address: e.target.value})}
-                                            placeholder="T..."
-                                            className="w-full bg-gray-50 border border-gray-200 rounded-2xl px-5 py-4 text-sm font-bold focus:outline-none focus:border-gv-gold transition-all font-mono"
-                                        />
-                                    </div>
-                                    <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100 flex gap-4">
-                                        <div className="h-8 w-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 shrink-0">
-                                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-                                        </div>
-                                        <p className="text-[10px] text-amber-700 font-bold leading-relaxed uppercase">
-                                            Please ensure your wallet address is on the **TRC20 (Tron)** network. Funds sent to wrong addresses cannot be recovered.
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="flex items-center gap-3 pt-4 border-t border-gray-100">
-                                <input 
-                                    type="checkbox" 
-                                    id="isDefault" 
-                                    checked={newMethod.is_default}
-                                    onChange={(e) => setNewMethod({...newMethod, is_default: e.target.checked})}
-                                    className="h-5 w-5 rounded-lg border-gray-300 text-gv-gold focus:ring-gv-gold"
-                                />
-                                <label htmlFor="isDefault" className="text-xs font-bold text-gray-600 uppercase tracking-tight">Set as default payout method</label>
-                            </div>
-
-                            <button 
-                                onClick={handleSaveMethod}
-                                disabled={isSaving || (newMethod.type === 'BANK' && (!newMethod.bank_name || !newMethod.account_number)) || (newMethod.type === 'USDT' && !newMethod.usdt_address)}
-                                className="w-full bg-slate-900 text-gv-gold py-5 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-black transition-all shadow-xl disabled:opacity-50 disabled:hover:bg-slate-900 flex items-center justify-center gap-2"
-                            >
-                                {isSaving && <div className="h-4 w-4 border-2 border-gv-gold border-t-transparent animate-spin rounded-full"></div>}
-                                {lang === 'en' ? 'Add Withdrawal Method' : '确认添加'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {adding && <AddAccount userId={user.id} first={methods.length === 0} lang={lang} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); refreshData(); }} />}
         </div>
     );
 }

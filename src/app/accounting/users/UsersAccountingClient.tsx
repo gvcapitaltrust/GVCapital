@@ -1,192 +1,105 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import { useAccounting } from "@/providers/AccountingProvider";
-import { Users, Search, ChevronDown, ChevronRight, BookOpen } from "lucide-react";
-import { getTierByAmount } from "@/lib/tierUtils";
+import React, { useState } from "react";
+import { ChevronRight, Search } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
+import { usePaged } from "@/components/Pager";
+import StatusBadge, { accountStatus } from "@/components/StatusBadge";
 import TierMedal from "@/components/TierMedal";
+import { bookUsd } from "@/lib/books";
+import { FUNDS } from "@/lib/investments";
+import { planFor, TIERS } from "@/lib/tierUtils";
+import { useAccounting } from "@/providers/AccountingProvider";
+import PeriodSelect from "../PeriodSelect";
+import ClientBooks from "./ClientBooks";
 
 export default function UsersAccountingClient() {
-    const { users, getJournalEntriesForUser, loading, updateUserFund } = useAccounting();
-    const [searchQuery, setSearchQuery] = useState("");
-    const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
-    const [tierFilter, setTierFilter] = useState("All");
-    const [updatingId, setUpdatingId] = useState<string | null>(null);
+    const { users, period, loading } = useAccounting();
+    const [search, setSearch] = useState("");
+    const [plan, setPlan] = useState("All");
+    const [fund, setFund] = useState("All");
+    const [openId, setOpenId] = useState<string | null>(null);
 
-    const filtered = useMemo(() => {
-        return users.filter(u => {
-            const q = searchQuery.toLowerCase();
-            const matchQ = !q || (u.full_name || "").toLowerCase().includes(q) || (u.username || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q);
-            const tier = getTierByAmount(u.balance_usd || 0);
-            const matchTier = tierFilter === "All" || tier.name === tierFilter;
-            return matchQ && matchTier;
-        });
-    }, [users, searchQuery, tierFilter]);
+    const query = search.trim().toLowerCase();
+    const found = users.filter((u) => (plan === "All" || planFor(u.tier, u.balance_usd || 0).name === plan)
+        && (fund === "All" || (u.dividend_fund || "None") === fund)
+        && (!query || [u.full_name, u.username, u.email].some((text) => (text || "").toLowerCase().includes(query))));
+    const { pageRows, pager } = usePaged(found, "en");
 
-    const expandedEntries = useMemo(() => {
-        if (!expandedUserId) return [];
-        return getJournalEntriesForUser(expandedUserId);
-    }, [expandedUserId, getJournalEntriesForUser]);
+    if (loading) return <PageSkeleton />;
 
-    const handleFundChange = async (userId: string, fund: string) => {
-        setUpdatingId(userId);
-        await updateUserFund(userId, fund === "unallocated" ? null : fund);
-        setUpdatingId(null);
-    };
-
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-8 w-8 border-3 border-indigo-500 border-t-transparent animate-spin rounded-full" /></div>;
+    const opened = users.find((u) => u.id === openId); // stays current after a fund change
+    const sizeOf = (u: (typeof users)[number]) => Math.max(0, u.balance_usd || 0) + Math.max(0, u.accounting.totalDividends);
+    const largest = Math.max(1, ...found.map(sizeOf));
+    const columns = "sm:grid sm:grid-cols-[minmax(0,1.4fr)_8rem_minmax(0,1.2fr)_1rem] sm:items-center sm:gap-4";
 
     return (
-        <div className="space-y-4 animate-in fade-in duration-500 pb-20">
-            {/* Header Row */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <h1 className="text-lg font-black text-slate-900 uppercase tracking-tighter leading-none flex items-center gap-2">
-                    <Users className="h-5 w-5 text-indigo-500" />
-                    User Accounts
-                </h1>
-                <div className="flex items-center gap-2">
-                    <div className="relative">
-                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-300" />
-                        <input
-                            type="text"
-                            placeholder="Search..."
-                            value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
-                            className="bg-white border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-[10px] font-bold focus:outline-none focus:border-indigo-400 placeholder:text-slate-300 w-48 transition-all"
-                        />
-                    </div>
-                    <select
-                        value={tierFilter}
-                        onChange={e => setTierFilter(e.target.value)}
-                        className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[8px] font-black uppercase tracking-widest text-slate-500 focus:outline-none focus:border-indigo-400"
-                    >
-                        <option value="All">All Tiers</option>
-                        <option value="Silver">Silver</option>
-                        <option value="Gold">Gold</option>
-                        <option value="Platinum">Platinum</option>
-                        <option value="VVIP">VVIP</option>
-                    </select>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-slate-600 animate-in fade-in duration-300">
+            <div className="flex items-center justify-between gap-3">
+                <h1 className="flex items-center gap-1 text-sm font-semibold text-slate-900">Client Accounts<InfoTip text="Principal is today's balance. Dividends are for the chosen period." /></h1>
+                <PeriodSelect />
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+                <div className="relative col-span-2 sm:flex-1">
+                    <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
+                    <input type="search" aria-label="Search clients" placeholder="Search name, username or email" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full pl-10!" />
                 </div>
+                <select aria-label="Plan" value={plan} onChange={(e) => setPlan(e.target.value)} className="sm:w-auto!">
+                    <option value="All">All plans</option>
+                    {TIERS.map((t) => <option key={t.id}>{t.name}</option>)}
+                </select>
+                <select aria-label="Fund" value={fund} onChange={(e) => setFund(e.target.value)} className="sm:w-auto!">
+                    <option value="All">All funds</option>
+                    {Object.values(FUNDS).map((f) => <option key={f.name}>{f.name}</option>)}
+                    <option value="None">Not allocated</option>
+                </select>
             </div>
 
-            {/* Main Users Table */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left">
-                    <thead className="bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100 sticky top-0 z-10">
-                        <tr>
-                            <th className="px-4 py-2 w-8"></th>
-                            <th className="px-4 py-2">Investor</th>
-                            <th className="px-4 py-2 hidden sm:table-cell">Account Fund</th>
-                            <th className="px-4 py-2 text-right">Capital</th>
-                            <th className="px-4 py-2 text-right hidden md:table-cell">Dividends</th>
-                            <th className="px-4 py-2 text-right hidden lg:table-cell">Withdrawals</th>
-                            <th className="px-4 py-2 text-right hidden xl:table-cell">Activity</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                        {filtered.map(u => {
-                            const isExpanded = expandedUserId === u.id;
-                            const tier = getTierByAmount(u.balance_usd || 0);
-                            return (
-                                <React.Fragment key={u.id}>
-                                    <tr className={`group transition-colors ${isExpanded ? "bg-indigo-50/30" : "hover:bg-slate-50"}`}>
-                                        <td className="px-4 py-2 text-center" onClick={() => setExpandedUserId(isExpanded ? null : u.id)}>
-                                            {isExpanded ? <ChevronDown className="h-3 w-3 text-indigo-500 cursor-pointer" /> : <ChevronRight className="h-3 w-3 text-slate-300 group-hover:text-slate-500 cursor-pointer" />}
-                                        </td>
-                                        <td className="px-4 py-2" onClick={() => setExpandedUserId(isExpanded ? null : u.id)}>
-                                            <div className="flex items-center gap-2 cursor-pointer">
-                                                <TierMedal tierId={tier.id} size="xs" />
-                                                <div className="flex flex-col">
-                                                    <span className="text-[10px] font-black uppercase tracking-tight text-slate-900">{u.full_name || u.username || "—"}</span>
-                                                    <span className="text-[8px] font-bold text-slate-400">{u.email}</span>
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-2 hidden sm:table-cell">
-                                            <select 
-                                                value={u.portfolio_platform_name || "unallocated"}
-                                                disabled={updatingId === u.id}
-                                                onChange={(e) => handleFundChange(u.id, e.target.value)}
-                                                className={`text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded border focus:outline-none transition-all ${
-                                                    u.portfolio_platform_name ? "bg-indigo-50 text-indigo-600 border-indigo-100" : "bg-slate-50 text-slate-400 border-slate-100"
-                                                } ${updatingId === u.id ? "opacity-50" : "opacity-100"}`}
-                                            >
-                                                <option value="unallocated">Unallocated</option>
-                                                <option value="Forex Trading">Forex Trading</option>
-                                                <option value="Stock Trading">Stock Trading</option>
-                                                <option value="Other Investments">Other Investments</option>
-                                            </select>
-                                        </td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black tabular-nums text-slate-900">$ {(u.balance_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black tabular-nums text-emerald-600 hidden md:table-cell">$ {(u.accounting.totalDividends || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                        <td className="px-4 py-2 text-right text-[10px] font-black tabular-nums text-red-500 hidden lg:table-cell">$ {(u.accounting.totalWithdrawals || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                        <td className="px-4 py-2 text-right hidden xl:table-cell">
-                                            <span className="text-[8px] font-black bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded-md">{u.accounting.entryCount} txns</span>
-                                        </td>
-                                    </tr>
-                                    {isExpanded && (
-                                        <tr>
-                                            <td colSpan={7} className="bg-slate-50/50 p-0 border-b border-slate-100">
-                                                <div className="py-2 px-10 animate-in fade-in slide-in-from-top-1 duration-200">
-                                                    <div className="flex items-center gap-2 mb-2">
-                                                        <BookOpen className="h-3 w-3 text-indigo-500" />
-                                                        <h4 className="text-[8px] font-black uppercase tracking-widest text-slate-400">Individual User Ledger</h4>
-                                                    </div>
-                                                    <div className="bg-white rounded-lg border border-slate-200 overflow-hidden max-h-[250px] overflow-y-auto mb-4">
-                                                        <table className="w-full text-left">
-                                                            <thead className="bg-slate-50 text-[7px] font-black uppercase tracking-[0.2em] text-slate-400 sticky top-0">
-                                                                <tr>
-                                                                    <th className="px-3 py-1.5">Info</th>
-                                                                    <th className="px-3 py-1.5 hidden md:table-cell">Type</th>
-                                                                    <th className="px-3 py-1.5 hidden lg:table-cell">Description</th>
-                                                                    <th className="px-3 py-1.5 text-right">Debit</th>
-                                                                    <th className="px-3 py-1.5 text-right">Credit</th>
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody className="divide-y divide-slate-50 text-[9px]">
-                                                                {expandedEntries.map((e, i) => (
-                                                                    <tr key={i} className="hover:bg-slate-50/50">
-                                                                        <td className="px-3 py-1.5 align-top">
-                                                                            <div className="flex flex-col">
-                                                                                <span className="font-mono font-bold text-slate-400 whitespace-nowrap leading-tight">{new Date(e.date).toLocaleDateString()}</span>
-                                                                                <div className="md:hidden mt-0.5">
-                                                                                    <span className={`text-[6px] font-black uppercase tracking-widest px-1 py-0.5 rounded ${
-                                                                                        e.type.includes("Deposit") ? "bg-emerald-50 text-emerald-600" :
-                                                                                        e.type.includes("Withdrawal") ? "bg-red-50 text-red-500" :
-                                                                                        e.type.includes("Dividend") ? "bg-blue-50 text-blue-500" :
-                                                                                        "bg-slate-50 text-slate-500"
-                                                                                    }`}>{e.type}</span>
-                                                                                </div>
-                                                                            </div>
-                                                                        </td>
-                                                                        <td className="px-3 py-1.5 hidden md:table-cell align-top">
-                                                                            <span className={`text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded ${
-                                                                                e.type.includes("Deposit") ? "bg-emerald-50 text-emerald-600" :
-                                                                                e.type.includes("Withdrawal") ? "bg-red-50 text-red-500" :
-                                                                                e.type.includes("Dividend") ? "bg-blue-50 text-blue-500" :
-                                                                                "bg-slate-50 text-slate-500"
-                                                                            }`}>{e.type}</span>
-                                                                        </td>
-                                                                        <td className="px-3 py-1.5 font-bold text-slate-700 max-w-[200px] truncate hidden lg:table-cell align-top">{e.description}</td>
-                                                                        <td className="px-3 py-1.5 text-right font-black tabular-nums align-top">$ {e.totalDebit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                                                        <td className="px-3 py-1.5 text-right font-black tabular-nums align-top">$ {e.totalCredit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                                                    </tr>
-                                                                ))}
-                                                                {expandedEntries.length === 0 && <tr><td colSpan={5} className="p-8 text-center text-slate-400 text-[10px] font-bold">No ledger entries for this user.</td></tr>}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    )}
-                                </React.Fragment>
-                            );
-                        })}
-                    </tbody>
-                </table>
-                {filtered.length === 0 && <div className="p-12 text-center text-slate-400 font-black uppercase tracking-widest text-[9px]">No matching accounts found.</div>}
-            </div>
+            <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-x-3">
+                    <h2 className="font-semibold text-slate-900">{found.length.toLocaleString("en-US")} {found.length === 1 ? "client" : "clients"}</h2>
+                    <p className="flex gap-3">
+                        <span><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-sm bg-indigo-600" />Principal</span>
+                        <span><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-sm bg-emerald-600" />Dividends, {period.label.toLowerCase()}</span>
+                    </p>
+                </div>
+                <ul className="mt-1 divide-y divide-slate-100">
+                    {pageRows.map((u) => {
+                        const principal = u.balance_usd || 0;
+                        const dividends = u.accounting.totalDividends;
+                        const status = accountStatus(u);
+                        const tier = planFor(u.tier, principal);
+                        return (
+                            <li key={u.id}>
+                                <button type="button" onClick={() => setOpenId(u.id)} className={`block w-full space-y-2 rounded-lg px-1 py-3 text-left hover:bg-slate-50 sm:space-y-0 ${columns}`}>
+                                    <span className="flex min-w-0 items-center gap-3">
+                                        <span title={tier.name}><TierMedal tierId={tier.id} size="xs" /><span className="sr-only">{tier.name}</span></span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block font-semibold text-slate-900 wrap-anywhere">{u.full_name || u.username || u.email}</span>
+                                            <span className="block wrap-anywhere">{u.email}</span>
+                                        </span>
+                                        {(status === "Suspended" || status === "Archived") && <StatusBadge status={status} />}
+                                    </span>
+                                    <span className="block"><span className={`inline-block rounded-full px-2.5 py-1 ${u.dividend_fund ? "bg-indigo-50 text-indigo-800" : principal > 0 ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{u.dividend_fund || "Not allocated"}</span></span>
+                                    <span className="block">
+                                        <span className="flex flex-wrap justify-between gap-x-3 tabular-nums"><span className="font-semibold text-slate-900">{bookUsd(principal)}</span><span className={dividends > 0 ? "text-emerald-800" : dividends < 0 ? "text-red-700" : ""}>{bookUsd(dividends)}</span></span>
+                                        <span aria-hidden className="mt-1 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-slate-100">
+                                            {principal > 0 && <span className="min-w-0.5 bg-indigo-600" style={{ width: `${(principal / largest) * 100}%` }} />}
+                                            {dividends > 0 && <span className="min-w-0.5 bg-emerald-600" style={{ width: `${(dividends / largest) * 100}%` }} />}
+                                        </span>
+                                    </span>
+                                    <ChevronRight aria-hidden className="hidden h-4 w-4 sm:block" />
+                                </button>
+                            </li>
+                        );
+                    })}
+                    {found.length === 0 && <li className="py-8 text-center">No clients found.</li>}
+                </ul>
+                {pager}
+            </section>
+
+            {opened && <ClientBooks key={opened.id} client={opened} onClose={() => setOpenId(null)} />}
         </div>
     );
 }

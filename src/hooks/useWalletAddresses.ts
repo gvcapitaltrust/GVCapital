@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import {
     WALLET_NETWORKS,
+    walletQrUrl,
     type WalletAddressMap,
     type WalletAddressRow,
     type WalletNetwork,
@@ -17,24 +18,8 @@ interface State {
     error: string | null;
 }
 
-/**
- * Public URL for a QR object in the wallet-qr bucket. The bucket is public,
- * so this resolves directly without a signed URL roundtrip. Falls back to
- * the legacy /usdt-*.png assets if no row has been seeded yet.
- */
-export function walletQrUrl(row: WalletAddressRow | undefined, network: WalletNetwork): string {
-    if (row?.qr_path && SUPABASE_URL) {
-        return `${SUPABASE_URL}/storage/v1/object/public/wallet-qr/${row.qr_path}`;
-    }
-    // Legacy fallbacks bundled in /public — kept so the UI never breaks on
-    // a freshly-migrated database before the first admin upload.
-    if (network === "tron") return "/usdt-qr.png";
-    if (network === "bep20") return "/usdt-bep20-qr.png";
-    if (network === "erc20") return "/usdt-erc20-qr.png";
-    return "/usdt-sol-qr.png";
-}
-
-export function useWalletAddresses(): State {
+/** Pass a new `version` to read the addresses again without waiting for the live update. */
+export function useWalletAddresses(version = 0): State {
     const [state, setState] = useState<State>({ map: {}, loading: true, error: null });
 
     useEffect(() => {
@@ -60,9 +45,9 @@ export function useWalletAddresses(): State {
                     }
                 });
                 setState({ map, loading: false, error: null });
-            } catch (err: any) {
+            } catch (err) {
                 if (cancelled) return;
-                setState({ map: {}, loading: false, error: err?.message || "Failed to load wallets." });
+                setState({ map: {}, loading: false, error: err instanceof Error ? err.message : "Failed to load wallets." });
             }
         };
 
@@ -81,7 +66,7 @@ export function useWalletAddresses(): State {
             cancelled = true;
             supabase.removeChannel(channel);
         };
-    }, []);
+    }, [version]);
 
     return state;
 }
@@ -96,7 +81,7 @@ export function useWalletForNetwork(network: WalletNetwork) {
         () => ({
             row: map[network],
             address: map[network]?.address ?? "",
-            qrUrl: walletQrUrl(map[network], network),
+            qrUrl: walletQrUrl(map[network], network, SUPABASE_URL),
             loading,
             error,
         }),

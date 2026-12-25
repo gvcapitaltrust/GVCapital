@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import KycClient from "./KycClient";
 
 export const metadata: Metadata = {
-    title: "Institutional Audit",
+    title: "KYC Verification",
 };
 
 export default async function AdminKycPage({

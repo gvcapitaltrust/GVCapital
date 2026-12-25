@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import ReferralsClient from "./ReferralsClient";
 
 export const metadata: Metadata = {
-    title: "Network Referrals",
+    title: "Referrals",
 };
 
 export default async function ReferralsPage({
@@ -15,11 +15,7 @@ export default async function ReferralsPage({
     const lang = langParam === "zh" ? "zh" : "en";
 
     return (
-        <div className="max-w-7xl mx-auto space-y-12">
-            <h1 className="text-2xl md:text-3xl font-black uppercase tracking-tighter text-gray-900 border-b border-gray-100 pb-6 mb-8">
-                {lang === "en" ? "Referrals" : "推荐好友"}
-            </h1>
-            
+        <div className="max-w-7xl mx-auto">
             <ReferralsClient lang={lang} />
         </div>
     );

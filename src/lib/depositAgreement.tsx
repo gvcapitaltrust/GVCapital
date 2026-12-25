@@ -31,10 +31,10 @@ function Section({ number, titleEn, titleZh, lang, children }: {
 }) {
     return (
         <section className="space-y-2">
-            <h3 className="text-[13px] sm:text-sm font-black uppercase tracking-wider text-gray-900">
+            <h3 className="text-sm font-extrabold uppercase tracking-wider text-gray-900">
                 {number}. {lang === "en" ? titleEn : titleZh}
             </h3>
-            <div className="text-[12px] sm:text-[13px] text-gray-700 leading-relaxed space-y-2">
+            <div className="text-xs sm:text-sm text-gray-700 leading-relaxed space-y-2">
                 {children}
             </div>
         </section>
@@ -106,14 +106,14 @@ function TierTable({ lang }: { lang: "en" | "zh" }) {
 
     return (
         <div className="overflow-x-auto -mx-1 my-2">
-            <table className="w-full text-[11px] sm:text-[12px] border-collapse border border-gray-300">
+            <table className="w-full text-xs border-collapse border border-gray-300">
                 <thead>
                     <tr className="bg-gray-100">
-                        <th className="border border-gray-300 px-2 py-2 text-left font-black text-gray-700 uppercase tracking-wider">{t.package}</th>
-                        <th className="border border-gray-300 px-2 py-2 text-center font-black text-gray-700">Silver</th>
-                        <th className="border border-gray-300 px-2 py-2 text-center font-black text-gray-700">Gold</th>
-                        <th className="border border-gray-300 px-2 py-2 text-center font-black text-gv-gold">Platinum</th>
-                        <th className="border border-gray-300 px-2 py-2 text-center font-black text-amber-600">VVIP</th>
+                        <th className="border border-gray-300 px-2 py-2 text-left font-semibold text-gray-700">{t.package}</th>
+                        <th className="border border-gray-300 px-2 py-2 text-center font-semibold text-gray-700">Silver</th>
+                        <th className="border border-gray-300 px-2 py-2 text-center font-semibold text-gray-700">Gold</th>
+                        <th className="border border-gray-300 px-2 py-2 text-center font-semibold text-gv-gold">Platinum</th>
+                        <th className="border border-gray-300 px-2 py-2 text-center font-semibold text-amber-700">VVIP</th>
                     </tr>
                 </thead>
                 <tbody>

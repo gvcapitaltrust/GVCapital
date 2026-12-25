@@ -1,5 +1,5 @@
 import React from "react";
-import SecurityClient from "./SecurityClient";
+import SecurityClient from "@/app/dashboard/security/SecurityClient";
 
 export default async function AdminSecurityPage({
     searchParams,
@@ -9,5 +9,5 @@ export default async function AdminSecurityPage({
     const { lang: langParam } = await searchParams;
     const lang = langParam === "zh" ? "zh" : "en";
 
-    return <SecurityClient lang={lang} />;
+    return <SecurityClient lang={lang} staff />;
 }

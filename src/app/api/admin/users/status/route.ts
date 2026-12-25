@@ -1,91 +1,65 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { isAdminAuthFailure, requireAdmin } from '@/lib/adminAuth';
 import { sendAccountStatusEmail } from '@/lib/email';
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-function getAdminClient() {
-    if (!supabaseUrl || !supabaseServiceKey) {
-        return null;
-    }
-    return createClient(supabaseUrl, supabaseServiceKey, {
-        auth: {
-            autoRefreshToken: false,
-            persistSession: false
-        }
-    });
-}
 
 export async function POST(req: Request) {
     try {
-        const supabaseAdmin = getAdminClient();
-        if (!supabaseAdmin) {
-            return NextResponse.json({ error: 'Service role key missing' }, { status: 500 });
+        const admin = await requireAdmin(req);
+        if (isAdminAuthFailure(admin)) {
+            return NextResponse.json({ error: admin.error }, { status: admin.status });
         }
 
-        const { userId, isDeactivated, adminId, adminName } = await req.json();
-
-        if (!userId) {
-            return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+        const { userId, isDeactivated } = await req.json();
+        if (typeof userId !== 'string' || !userId || typeof isDeactivated !== 'boolean') {
+            return NextResponse.json({ error: 'A user ID and status are required' }, { status: 400 });
+        }
+        if (userId === admin.userId) {
+            return NextResponse.json({ error: 'You cannot suspend your own account' }, { status: 400 });
         }
 
-        // Update ban status using ban_duration (876000h = 100 years for banned, 'none' for active)
-        const { data, error: authError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
-            ban_duration: isDeactivated ? '876000h' : 'none'
-        });
-
-        if (authError) {
-            console.error('Error updating user auth status:', authError);
-            return NextResponse.json({ error: authError.message }, { status: 400 });
-        }
-
-        // Also update a status field in the profiles table to reflect this if you use it in the UI
-        const { error: profileError } = await supabaseAdmin
+        // KYC status is left alone; reactivating also brings an archived client back.
+        const { data: target, error: profileError } = await admin.service
             .from('profiles')
-            .update({ kyc_status: isDeactivated ? 'Suspended' : 'Pending' }) // Fallback to updating KYC status if no specific field exists
-            .eq('id', userId);
-
-        if (profileError) {
-            console.error('Error updating profile status:', profileError);
+            .update(isDeactivated ? { is_deactivated: true } : { is_deactivated: false, archived_at: null })
+            .eq('id', userId)
+            .select('email, full_name')
+            .maybeSingle();
+        if (profileError) throw profileError;
+        if (!target) {
+            return NextResponse.json({ error: 'User not found' }, { status: 404 });
         }
 
-        // Log the status change
-        if (adminId) {
-            await supabaseAdmin.from('transactions').insert({
-                user_id: userId,
-                type: 'Audit',
-                amount: 0,
-                status: 'Approved',
-                ref_id: `${isDeactivated ? 'BAN' : 'UNB'}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-                metadata: {
-                    is_audit: true,
-                    action: isDeactivated ? 'User Deactivated' : 'User Reactivated',
-                    description: `Admin ${isDeactivated ? 'deactivated' : 'reactivated'} user ${userId}`,
-                    processed_by_name: adminName || "Admin",
-                    processed_by_id: adminId,
-                }
-            });
-        }
+        // 876000h = 100 years
+        const { error: authError } = await admin.service.auth.admin.updateUserById(userId, {
+            ban_duration: isDeactivated ? '876000h' : 'none',
+        });
+        if (authError) throw authError;
+
+        const { error: auditError } = await admin.service.from('transactions').insert({
+            user_id: userId,
+            type: 'Audit',
+            amount: 0,
+            status: 'Approved',
+            ref_id: `${isDeactivated ? 'BAN' : 'UNB'}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+            metadata: {
+                is_audit: true,
+                action: isDeactivated ? 'User Deactivated' : 'User Reactivated',
+                description: `Admin ${isDeactivated ? 'deactivated' : 'reactivated'} user ${userId}`,
+                processed_by_name: admin.fullName ?? 'Admin',
+                processed_by_id: admin.userId,
+            },
+        });
+        if (auditError) console.error('Audit log failed:', auditError);
 
         // Notify user of suspension or reactivation
-        const { data: targetProfile } = await supabaseAdmin
-            .from('profiles')
-            .select('email, full_name')
-            .eq('id', userId)
-            .maybeSingle();
-
-        if (targetProfile?.email) {
-            sendAccountStatusEmail(
-                targetProfile.email,
-                targetProfile.full_name || targetProfile.email,
-                !!isDeactivated
-            ).catch(e => console.error('Email Error:', e));
+        if (target.email) {
+            sendAccountStatusEmail(target.email, target.full_name || target.email, isDeactivated)
+                .catch(e => console.error('Email Error:', e));
         }
 
-        return NextResponse.json({ success: true, message: `User ${isDeactivated ? 'deactivated' : 'reactivated'} successfully` });
-    } catch (error: any) {
+        return NextResponse.json({ success: true });
+    } catch (error) {
         console.error('Toggle status error:', error);
-        return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+        return NextResponse.json({ error: 'Could not update this user' }, { status: 500 });
     }
 }

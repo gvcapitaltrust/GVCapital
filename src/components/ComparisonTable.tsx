@@ -1,150 +1,63 @@
 "use client";
 
 import React from "react";
-import { TIERS, formatUSD } from "@/lib/tierUtils";
-import { X, Check, Minus } from "lucide-react";
+import { X } from "lucide-react";
+import Dialog from "@/components/Dialog";
+import { TIERS, formatUSD, type Tier } from "@/lib/tierUtils";
 
 interface ComparisonTableProps {
   onClose: () => void;
   lang: "en" | "zh";
+  currentId: string;
 }
 
-export default function ComparisonTable({ onClose, lang }: ComparisonTableProps) {
-  const t = {
-    en: {
-      title: "Compare Packages",
-      feature: "Feature",
-      dividend: "Monthly Dividend",
-      range: "Deposit Range",
-      priority: "Priority Support",
-      accountManager: "Account Manager",
-      insurance: "Insurance Coverage",
-      fees: "Withdrawal Fees",
-      standard: "Standard",
-      reduced: "Reduced",
-      zero: "Zero",
-      yearlyBonus: "Yearly Bonus",
-      lockIn: "Capital Lock-in",
-      months: "Months",
-      days: "Days",
-      footnote: "* All dividends are calculated monthly based on your investment capital. Higher tiers enjoy lower withdrawal fees and priority liquidation."
-    },
-    zh: {
-      title: "比较计划",
-      feature: "功能",
-      dividend: "每月利润",
-      range: "投资范围",
-      priority: "优先支持",
-      accountManager: "客户经理",
-      insurance: "保险保障",
-      fees: "提款费用",
-      standard: "标准",
-      reduced: "降低",
-      zero: "零",
-      yearlyBonus: "年度奖金",
-      lockIn: "资金锁定内",
-      months: "个月",
-      days: "天",
-      footnote: "* 所有分红均根据您的投资本金按月计算。更高级别享受更低的提款费和优先清算权。"
-    }
-  }[lang];
+export default function ComparisonTable({ onClose, lang, currentId }: ComparisonTableProps) {
+  const zh = lang === "zh";
+  const title = zh ? "比较配套" : "Compare Plans";
+  const percent = (rate: number) => `${(rate * 100).toFixed(0)}%`;
+  const rows: [label: string, value: (tier: Tier) => string][] = [
+    [zh ? "本金" : "Principal", (t) => t.id === "vvip" ? `≥ ${formatUSD(t.minAmount)}` : `${formatUSD(t.minAmount)} – ${formatUSD(t.maxAmount)}`],
+    [zh ? "每月股息" : "Monthly dividend", (t) => `${zh ? "最高" : "up to"} ${percent(t.maxDividend)}`],
+    [zh ? "全年奖金" : "Yearly bonus", (t) => t.yearlyBonus ? `+${percent(t.yearlyBonus)}${t.id === "platinum" ? "*" : ""}` : "–"],
+    [zh ? "锁定期" : "Lock-in period", (t) => {
+      const months = t.id === "platinum" ? zh ? "6 或 12" : "6 or 12" : t.lockInMonths;
+      return `${months} ${zh ? "个月" : "months"}${t.id === "platinum" ? "*" : ""}`;
+    }],
+  ];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-gray-900/40 backdrop-blur-md animate-in fade-in duration-300">
-      <div className="bg-white border border-gray-200 rounded-[2.5rem] p-6 sm:p-10 max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative">
-        <button
-          onClick={onClose}
-          className="absolute top-6 right-6 p-2 rounded-full border border-gray-200 hover:bg-white transition-all text-gray-900"
-        >
-          <X className="h-6 w-6" />
-        </button>
-
-        <h2 className="text-3xl font-black text-gray-900 mb-8 uppercase tracking-tighter">{t.title}</h2>
-
-        <div className="overflow-x-auto pb-4">
-          <table className="w-full text-left border-collapse min-w-[700px]">
-            <thead>
-              <tr className="border-b border-gray-200">
-                <th className="py-6 px-4 text-[10px] font-black uppercase tracking-widest text-gray-400">{t.feature}</th>
-                {TIERS.map((tier) => (
-                  <th key={tier.id} className="py-6 px-4 text-center">
-                    <span className={`text-xs font-black uppercase tracking-widest ${tier.id === 'gold' ? 'text-gv-gold' : tier.id === 'platinum' ? 'text-zinc-200' : tier.id === 'vvip' ? 'text-cyan-400' : 'text-slate-300'}`}>
-                      {tier.name}
-                    </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="text-sm font-medium">
-              <tr className="border-b border-gray-200 hover:bg-white transition-colors">
-                <td className="py-6 px-4 text-gray-500">{t.range}</td>
-                {TIERS.map((tier) => (
-                  <td key={tier.id} className="py-6 px-4 text-center text-gray-900 font-bold whitespace-nowrap">
-                    {tier.id === 'vvip'
-                      ? `≥ ${formatUSD(tier.minAmount)}`
-                      : `${formatUSD(tier.minAmount)} - ${formatUSD(tier.maxAmount)}`}
-                  </td>
-                ))}
-              </tr>
-              <tr className="border-b border-gray-200 hover:bg-white transition-colors">
-                <td className="py-6 px-4 text-gray-500">{t.dividend}</td>
-                {TIERS.map((tier) => (
-                  <td key={tier.id} className="py-6 px-4 text-center text-emerald-500 font-black">
-                    <span className="text-[10px] font-normal opacity-60 mr-1 italic">up to</span>
-                    {(tier.maxDividend * 100).toFixed(0)}%
-                  </td>
-                ))}
-              </tr>
-              <tr className="border-b border-gray-200 hover:bg-white transition-colors">
-                <td className="py-6 px-4 text-gray-500">{t.yearlyBonus}</td>
-                {TIERS.map((tier) => (
-                  <td key={tier.id} className="py-6 px-4 text-center">
-                    {tier.yearlyBonus ? (
-                      <div className="flex flex-col items-center gap-1">
-                        <div className="relative inline-block py-1.5 px-3 rounded-full bg-gv-gold/10 border border-gv-gold/20 shadow-[0_0_15px_rgba(201,168,76,0.1)] animate-pulse">
-                          <span className="text-gv-gold font-black">
-                            +{ (tier.yearlyBonus * 100).toFixed(0) }%
-                            {tier.id === 'platinum' && '*'}
-                          </span>
-                        </div>
-                        {tier.id === 'platinum' && (
-                        <p className="text-[7px] font-bold text-gv-gold/60 uppercase tracking-tighter italic whitespace-nowrap leading-none mt-0.5">
-                          * 12 months lock-in period is required
-                        </p>
-                      )}
-                      </div>
-                    ) : (
-                      <Minus className="h-4 w-4 mx-auto text-gray-500" />
-                    )}
-                  </td>
-                ))}
-              </tr>
-              <tr className="border-b border-gray-200 hover:bg-white transition-colors">
-                <td className="py-6 px-4 text-gray-500">{t.lockIn}</td>
-                {TIERS.map((tier) => (
-                  <td key={tier.id} className="py-6 px-4 text-center text-gray-900 font-bold">
-                    {tier.id === 'vvip' 
-                      ? `12 ${t.months}` 
-                      : tier.id === 'platinum'
-                        ? `6 - 12 ${t.months}*`
-                        : `6 ${t.months}`}
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
+    <Dialog label={title} onClose={onClose}>
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-200 bg-white p-3 text-xs text-gray-600 shadow-2xl sm:p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
+          <button type="button" aria-label="Close / 关闭" onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100 lg:h-9 lg:w-9"><X aria-hidden className="h-4 w-4" /></button>
         </div>
-
-        <div className="mt-10 p-6 bg-white rounded-2xl border border-gray-200">
-          <p className="text-[10px] text-gray-400 font-medium uppercase tracking-widest text-center leading-relaxed">
-            {t.footnote}
-            <br />
-            {lang === 'en' 
-              ? "* Platinum users who opt for the 12-month lock-in period will receive an extra 3% yearly bonus." 
-              : "* 选择 12 个月锁定期的白金用户将获得额外的 3% 年度奖金。"}
-          </p>
-        </div>
+        <table className="mt-2 w-full table-fixed border-collapse text-center">
+          <thead>
+            <tr>
+              <td />
+              {TIERS.map((t) => (
+                <th key={t.id} scope="col" className={`px-1 py-2 align-top font-semibold ${t.id === currentId ? "rounded-t-lg bg-gv-gold/10 text-gv-gold" : "text-gray-900"}`}>
+                  {t.name}{t.id === currentId && <span className="block font-normal">{zh ? "您的配套" : "Your plan"}</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, value]) => (
+              <tr key={label} className="border-t border-gray-200">
+                <th scope="row" className="py-3 pr-1 text-left font-normal">{label}</th>
+                {TIERS.map((t) => <td key={t.id} className={`whitespace-normal! px-1 py-3 font-semibold tabular-nums text-gray-900 ${t.id === currentId ? "bg-gv-gold/10" : ""}`}>{value(t)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-3">
+          {zh ? "股息按您的本金每月计算。股息率仅为目标，并非保证。" : "Dividends are calculated monthly on your principal. Rates are targets and are not guaranteed."}
+          <br />
+          {zh ? "* Platinum 客户存款时可选择 6 或 12 个月锁定期，选择 12 个月才可获全年奖金。" : "* Platinum clients choose a 6 or 12-month lock-in when they deposit. Only 12 months earns the yearly bonus."}
+        </p>
       </div>
-    </div>
+    </Dialog>
   );
 }

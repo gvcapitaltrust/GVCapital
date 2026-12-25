@@ -1,48 +1,41 @@
 "use client";
 
-import React, { useState, Suspense } from "react";
+import React, { useCallback, useState, Suspense } from "react";
+import PageSkeleton from "@/components/PageSkeleton";
 import { useSearchParams } from "next/navigation";
 import { UserProvider } from "@/providers/UserProvider";
 import AuthGuard from "@/components/AuthGuard";
 import DashboardSidebar from "@/components/DashboardSidebar";
 import DashboardNavbar from "@/components/DashboardNavbar";
-import MobileSideMenu from "@/components/MobileSideMenu";
 import GlobalFooter from "@/components/GlobalFooter";
 
 // ─── Inner component that safely uses useSearchParams ────────────────────────
 function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
     const searchParams = useSearchParams();
-    const lang = (searchParams.get("lang") as "en" | "zh") || "en";
+    const lang = searchParams.get("lang") === "zh" ? "zh" : "en";
     
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const closeMenu = useCallback(() => setIsMobileMenuOpen(false), []);
 
     return (
         <AuthGuard>
             <UserProvider>
                 <div className="min-h-screen bg-[#FAFAF8] text-gray-900 font-body selection:bg-gv-gold selection:text-white">
-                    <DashboardSidebar 
-                        lang={lang} 
-                        isCollapsed={isSidebarCollapsed} 
+                    <DashboardSidebar
+                        lang={lang}
+                        collapsed={isSidebarCollapsed}
                         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                        onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+                        menuOpen={isMobileMenuOpen}
+                        onOpenMenu={() => setIsMobileMenuOpen(true)}
+                        onCloseMenu={closeMenu}
                     />
 
-                    <MobileSideMenu 
-                        lang={lang} 
-                        isOpen={isMobileMenuOpen} 
-                        onClose={() => setIsMobileMenuOpen(false)}
-                        currentTab=""
-                    />
+                    <main className={`flex-1 min-h-screen transition-[margin] duration-200 ease-out ${isSidebarCollapsed ? "lg:ml-16" : "lg:ml-52"}`}>
+                        <div className="max-w-[1600px] mx-auto p-3 sm:p-4 space-y-3">
+                            <DashboardNavbar lang={lang} />
 
-                    <main className={`flex-1 min-h-screen transition-all duration-500 ease-in-out ${isSidebarCollapsed ? "md:ml-20" : "md:ml-64"}`}>
-                        <div className="max-w-[1600px] mx-auto p-4 sm:p-10 space-y-10 pb-32 md:pb-10">
-                            <DashboardNavbar 
-                                lang={lang} 
-                                onOpenMobileMenu={() => setIsMobileMenuOpen(true)} 
-                            />
-                            
-                            <Suspense fallback={<div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>}>
+                            <Suspense fallback={<PageSkeleton />}>
                                 {children}
                             </Suspense>
                         </div>
@@ -58,9 +51,7 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     return (
         <Suspense fallback={
-            <div className="min-h-screen bg-[#FAFAF8] flex items-center justify-center">
-                <div className="h-12 w-12 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div>
-            </div>
+            <PageSkeleton />
         }>
             <DashboardLayoutInner>{children}</DashboardLayoutInner>
         </Suspense>

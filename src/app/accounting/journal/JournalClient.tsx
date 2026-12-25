@@ -1,174 +1,134 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import { useAccounting, JournalEntry } from "@/providers/AccountingProvider";
-import { BookOpen, Search, Download, ChevronDown, ChevronRight } from "lucide-react";
+import React, { useState } from "react";
+import { Download, Search } from "lucide-react";
+import IconButton from "@/components/IconButton";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
+import { usePaged } from "@/components/Pager";
+import { bookAmount, bookUsd } from "@/lib/books";
+import { csvOf } from "@/lib/csv";
+import { formatDate } from "@/lib/dateUtils";
+import { localToday } from "@/lib/fundCalendar";
+import { useAccounting, type JournalEntry } from "@/providers/AccountingProvider";
+import { entryIcon } from "../entryIcon";
+import PeriodSelect from "../PeriodSelect";
+
+const dayOf = (entry: JournalEntry) => localToday(new Date(entry.date));
+const SHADES = { debit: ["bg-indigo-600", "bg-indigo-400", "bg-indigo-300"], credit: ["bg-teal-700", "bg-teal-500", "bg-teal-300"] };
+
+function Side({ entry, side }: { entry: JournalEntry; side: "debit" | "credit" }) {
+    const lines = entry.lines.filter((l) => l[side] > 0);
+    return (
+        <div className="min-w-0">
+            <p>{side === "debit" ? "Debit" : "Credit"}</p>
+            <div aria-hidden className="my-1 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+                {lines.map((l, i) => <span key={i} className={SHADES[side][i % 3]} style={{ flex: `${l[side]} 1 0%` }} />)}
+            </div>
+            <ul className="space-y-1">
+                {lines.map((l, i) => (
+                    <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                        <span><span aria-hidden className={`mr-1.5 inline-block h-2 w-2 rounded-sm ${SHADES[side][i % 3]}`} />{l.accountCode} {l.accountName}</span>
+                        <span className="ml-auto font-semibold tabular-nums text-slate-900">{bookAmount(l[side])}</span>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
 
 export default function JournalClient() {
     const { journalEntries, loading } = useAccounting();
-    const [searchQuery, setSearchQuery] = useState("");
-    const [typeFilter, setTypeFilter] = useState("All");
+    const [search, setSearch] = useState("");
+    const [type, setType] = useState("All");
 
-    const types = useMemo(() => {
-        const s = new Set<string>();
-        journalEntries.forEach(e => s.add(e.type));
-        return ["All", ...Array.from(s).sort()];
-    }, [journalEntries]);
+    const types = [...new Set(journalEntries.map((e) => e.type))].sort();
+    // A type chosen earlier stays in the list when the new period has none of it.
+    if (type !== "All" && !types.includes(type)) types.push(type);
+    const query = search.trim().toLowerCase();
+    const found = journalEntries.filter((e) => (type === "All" || e.type === type)
+        && (!query || [e.description, e.refId, e.userName ?? ""].some((text) => text.toLowerCase().includes(query))));
+    const perDay = new Map<string, { count: number; total: number }>();
+    found.forEach((e) => {
+        const day = perDay.get(dayOf(e)) ?? { count: 0, total: 0 };
+        perDay.set(dayOf(e), { count: day.count + 1, total: day.total + e.totalDebit });
+    });
+    const { pageRows, pager } = usePaged(found, "en");
+    const days = [...new Set(pageRows.map(dayOf))];
 
-    const filtered = useMemo(() => {
-        return journalEntries.filter(e => {
-            const q = searchQuery.toLowerCase();
-            const matchQuery = !q || e.description.toLowerCase().includes(q) || e.refId.toLowerCase().includes(q) || (e.userName || "").toLowerCase().includes(q);
-            const matchType = typeFilter === "All" || e.type === typeFilter;
-            return matchQuery && matchType;
-        });
-    }, [journalEntries, searchQuery, typeFilter]);
-
-    const exportCSV = () => {
-        const rows = [["Date", "Ref ID", "Description", "Account", "Debit", "Credit"]];
-        filtered.forEach(e => {
-            e.lines.forEach((l, i) => {
-                rows.push([
-                    i === 0 ? new Date(e.date).toLocaleDateString() : "",
-                    i === 0 ? e.refId : "",
-                    i === 0 ? e.description : "",
-                    `${l.accountCode} - ${l.accountName}`,
-                    l.debit > 0 ? l.debit.toFixed(2) : "",
-                    l.credit > 0 ? l.credit.toFixed(2) : "",
-                ]);
-            });
-        });
-        const csv = rows.map(r => r.map(c => `"${c}"`).join(",")).join("\n");
-        const blob = new Blob([csv], { type: "text/csv" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `journal_${new Date().toISOString().substring(0, 10)}.csv`;
-        a.click();
+    const downloadCsv = () => {
+        const rows = found.flatMap((e) => e.lines.map((l, i) => [
+            ...(i === 0 ? [dayOf(e), e.refId, e.type, e.userName ?? "", e.description] : ["", "", "", "", ""]),
+            `${l.accountCode} - ${l.accountName}`, l.debit > 0 ? l.debit : "", l.credit > 0 ? l.credit : "",
+        ]));
+        const url = URL.createObjectURL(new Blob([csvOf([["Date", "Reference", "Type", "Client", "Description", "Account", "Debit", "Credit"], ...rows])], { type: "text/csv;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `journal_${localToday()}.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-indigo-500 border-t-transparent animate-spin rounded-full" /></div>;
+    if (loading) return <PageSkeleton />;
 
     return (
-        <div className="space-y-6 animate-in fade-in duration-700 pb-20">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-slate-900 uppercase tracking-tighter leading-none flex items-center gap-3">
-                        <BookOpen className="h-6 w-6 text-indigo-500" />
-                        General Journal
-                    </h1>
-                    <p className="text-slate-400 text-sm font-medium">{filtered.length.toLocaleString()} entries recorded.</p>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-slate-600 animate-in fade-in duration-300">
+            <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1">
+                    <h1 className="text-sm font-semibold text-slate-900">General Journal</h1>
+                    <InfoTip text="Every transaction recorded in the books. The debit and credit sides of each entry are always equal." />
                 </div>
-                <button onClick={exportCSV} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-[9px] font-black uppercase tracking-widest text-slate-500 hover:text-indigo-500 hover:border-indigo-200 transition-all shadow-sm">
-                    <Download className="h-3.5 w-3.5" /> Export CSV
-                </button>
+                <div className="flex items-center gap-2">
+                    <PeriodSelect />
+                    <IconButton icon={Download} label="Download CSV" onClick={downloadCsv} disabled={found.length === 0} />
+                </div>
             </div>
-
-            {/* Filters */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 md:p-6 flex flex-col md:flex-row gap-4 shadow-sm">
+            <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
-                    <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-300" />
-                    <input
-                        type="text"
-                        placeholder="Search by ref ID, user, or description..."
-                        value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-100 rounded-xl pl-10 pr-4 py-3 text-xs font-bold focus:outline-none focus:border-indigo-300 focus:bg-white transition-all placeholder:text-slate-300"
-                    />
+                    <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
+                    <input type="search" aria-label="Search entries" placeholder="Search client, reference or description" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full pl-10!" />
                 </div>
-                <select
-                    value={typeFilter}
-                    onChange={e => setTypeFilter(e.target.value)}
-                    className="bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-600 focus:outline-none focus:border-indigo-300 min-w-[180px]"
-                >
-                    {types.map(t => <option key={t} value={t}>{t}</option>)}
+                <select aria-label="Entry type" value={type} onChange={(e) => setType(e.target.value)} className="sm:w-auto!">
+                    <option value="All">All types</option>
+                    {types.map((t) => <option key={t}>{t}</option>)}
                 </select>
             </div>
 
-            {/* Journal Table */}
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
-                <div className="overflow-x-auto max-h-[75vh] overflow-y-auto scrollbar-thin">
-                    <table className="w-full text-left border-collapse">
-                        <thead className="bg-slate-50 text-[8px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100 sticky top-0 z-20">
-                            <tr>
-                                <th className="px-3 py-1.5 border-r border-slate-100 w-[80px] md:w-[100px]">Info</th>
-                                <th className="px-3 py-1.5 border-r border-slate-100 hidden md:table-cell">Type</th>
-                                <th className="px-3 py-1.5 border-r border-slate-100">Account</th>
-                                <th className="px-3 py-1.5 border-r border-slate-100 hidden lg:table-cell w-[200px]">Description</th>
-                                <th className="px-3 py-1.5 border-r border-slate-100 hidden xl:table-cell">User / Audit</th>
-                                <th className="px-3 py-1.5 text-right border-r border-slate-100 w-[70px] md:w-[100px]">Debit</th>
-                                <th className="px-3 py-1.5 text-right w-[70px] md:w-[100px]">Credit</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-50">
-                            {filtered.map((entry, entryIdx) => (
-                                <React.Fragment key={entry.id}>
-                                    {entry.lines.map((line, lineIdx) => {
-                                        const isFirstLine = lineIdx === 0;
-                                        return (
-                                            <tr key={`${entry.id}-${lineIdx}`} className={`hover:bg-slate-50/50 transition-colors ${isFirstLine ? "border-t-[1.5px] border-slate-100" : ""}`}>
-                                                <td className="px-3 py-1 border-r border-slate-50 align-top">
-                                                    {isFirstLine && (
-                                                        <div className="flex flex-col">
-                                                            <span className="text-[8px] md:text-[9px] font-mono font-bold text-slate-400 whitespace-nowrap leading-tight">
-                                                                {new Date(entry.date).toLocaleDateString()}
-                                                            </span>
-                                                            <span className="text-[9px] md:text-[10px] font-mono font-black text-indigo-500 leading-tight">
-                                                                {entry.refId}
-                                                            </span>
-                                                            <div className="md:hidden mt-0.5">
-                                                                <span className={`text-[6px] font-black uppercase tracking-widest px-1 py-0.5 rounded ${
-                                                                    entry.type.includes("Deposit") ? "bg-emerald-50 text-emerald-600" :
-                                                                    entry.type.includes("Withdrawal") ? "bg-red-50 text-red-500" :
-                                                                    entry.type.includes("Dividend") ? "bg-blue-50 text-blue-500" :
-                                                                    "bg-slate-50 text-slate-500"
-                                                                }`}>{entry.type}</span>
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                </td>
-                                                <td className="px-3 py-1 hidden md:table-cell align-top">
-                                                    {isFirstLine && (
-                                                        <span className={`text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded ${
-                                                            entry.type.includes("Deposit") ? "bg-emerald-50 text-emerald-600" :
-                                                            entry.type.includes("Withdrawal") ? "bg-red-50 text-red-500" :
-                                                            entry.type.includes("Dividend") ? "bg-blue-50 text-blue-500" :
-                                                            "bg-slate-50 text-slate-500"
-                                                        }`}>{entry.type}</span>
-                                                    )}
-                                                </td>
-                                                <td className="px-3 py-1 border-r border-slate-50 align-top min-w-[120px]">
-                                                    <div className={`flex flex-col md:flex-row md:items-center gap-1 md:gap-2 ${line.credit > 0 ? "pl-3 md:pl-4 opacity-75" : ""}`}>
-                                                        <span className="text-[8px] md:text-[9px] font-mono font-bold text-indigo-400">{line.accountCode}</span>
-                                                        <span className="text-[9px] md:text-[10px] font-bold text-slate-700 leading-tight break-words">{line.accountName}</span>
-                                                    </div>
-                                                </td>
-                                                <td className="px-3 py-1 text-[9px] font-medium text-slate-500 hidden lg:table-cell align-top">
-                                                    {isFirstLine ? entry.description : ""}
-                                                </td>
-                                                <td className="px-3 py-1 hidden xl:table-cell align-top">
-                                                    {isFirstLine && entry.userName && (
-                                                        <span className="text-[8px] font-bold text-slate-400 uppercase tracking-tighter truncate max-w-[120px] block">
-                                                            {entry.userName}
-                                                        </span>
-                                                    )}
-                                                </td>
-                                                <td className="px-3 py-1 text-[9px] md:text-[10px] font-black text-slate-900 tabular-nums text-right border-r border-slate-50 align-top">
-                                                    {line.debit > 0 ? `$${line.debit.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ""}
-                                                </td>
-                                                <td className="px-3 py-1 text-[9px] md:text-[10px] font-black text-slate-900 tabular-nums text-right align-top">
-                                                    {line.credit > 0 ? `$${line.credit.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ""}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </React.Fragment>
-                            ))}
-                        </tbody>
-                    </table>
-                    {filtered.length === 0 && <div className="p-16 text-center text-slate-400 font-black uppercase tracking-widest text-xs">No entries found.</div>}
-                </div>
-            </div>
+            {found.length === 0 && <p className="rounded-2xl border border-slate-200 bg-white py-8 text-center">{journalEntries.length ? "No matching entries." : "No entries in this period."}</p>}
+            {days.map((day) => {
+                const { count, total } = perDay.get(day)!;
+                return (
+                    <section key={day} className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3">
+                            <h2 className="font-semibold text-slate-900">{formatDate(`${day}T00:00`)}</h2>
+                            <p className="tabular-nums">{count} {count === 1 ? "entry" : "entries"}, {bookUsd(total)}</p>
+                        </div>
+                        <ul className="mt-1 divide-y divide-slate-100">
+                            {pageRows.filter((e) => dayOf(e) === day).map((e) => {
+                                const [Icon, tone] = entryIcon(e.type);
+                                return (
+                                    <li key={e.id} className="py-3">
+                                        <div className="flex items-start gap-3">
+                                            <span aria-hidden className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${tone}`}><Icon className="h-4 w-4" strokeWidth={1.75} /></span>
+                                            <div className="min-w-0 flex-1">
+                                                <p className="font-semibold text-slate-900">{e.type}</p>
+                                                <p className="wrap-anywhere">{e.description}</p>
+                                                <p className="wrap-anywhere">Ref {e.refId}</p>
+                                            </div>
+                                            <p className="shrink-0 font-semibold tabular-nums text-slate-900">{bookUsd(e.totalDebit)}</p>
+                                        </div>
+                                        <div className="mt-2 grid grid-cols-2 gap-4 sm:pl-11">
+                                            <Side entry={e} side="debit" />
+                                            <Side entry={e} side="credit" />
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </section>
+                );
+            })}
+            {pager}
         </div>
     );
 }

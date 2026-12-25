@@ -32,7 +32,7 @@ export async function decodeQrFromBytes(
 
     const { width, height, data } = image.bitmap;
     if (!width || !height) {
-        return { ok: false, error: "Image has zero dimensions." };
+        return { ok: false, error: "The image could not be read." };
     }
 
     // jimp's bitmap.data is a Node Buffer in RGBA order, which is byte-compatible
@@ -43,7 +43,7 @@ export async function decodeQrFromBytes(
     if (!decoded || !decoded.data) {
         return {
             ok: false,
-            error: "No QR code detected in the image. Use a clear, high-contrast PNG.",
+            error: "No QR code found. Please upload a clearer image.",
         };
     }
 

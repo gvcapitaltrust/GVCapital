@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createHmac, timingSafeEqual } from 'crypto';
-import { supabase } from '@/lib/supabaseClient';
+import { getServiceClient } from '@/lib/adminAuth';
 import { sendDepositApprovedEmail } from '@/lib/email';
 
 function verifySignature(rawBody: string, headers: Headers, payload: any): boolean {
@@ -72,63 +72,36 @@ export async function POST(request: Request) {
                 return NextResponse.json({ success: false, message: 'Invalid amount' }, { status: 400 });
             }
 
-            // 1. Fetch the current usd_to_myr_rate from platform_settings
-            const { data: forexData } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'usd_to_myr_rate')
-                .single();
+            if (!refId) {
+                // Without a reference a repeated callback would be credited twice.
+                return NextResponse.json({ success: false, message: 'Missing payment reference' }, { status: 400 });
+            }
 
-            const rate = parseFloat(forexData?.value || '4.0');
+            const service = getServiceClient();
+            if (!service) throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
 
-            // 2. Calculate amount_usd
-            const amount_usd = amount_myr / rate;
+            // Credits the client and records the deposit in one step, once per reference
+            const { data: credit, error } = await service.rpc('gateway_credit_deposit', {
+                p_user_id: userId,
+                p_amount_myr: amount_myr,
+                p_ref: String(refId),
+            });
+            if (error) throw error;
 
-            // 3. Update the user's balance_usd and balance (MYR) in the profiles table
-            const { data: currentProfile, error: profileError } = await supabase
-                .from('profiles')
-                .select('balance, balance_usd, email, full_name')
-                .eq('id', userId)
-                .single();
-
-            if (profileError) throw profileError;
-
-            const updatedBalanceMYR = (Number(currentProfile?.balance) || 0) + amount_myr;
-
-            const { error: updateError } = await supabase
-                .from('profiles')
-                .update({
-                    balance: updatedBalanceMYR,
-                    balance_usd: (Number(currentProfile?.balance_usd) || 0) + amount_usd
-                })
-                .eq('id', userId);
-
-            if (updateError) throw updateError;
-
-            // 4. Save the transaction record (RM is the primary amount)
-            const finalRefId = refId || `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const { error: txError } = await supabase
-                .from('transactions')
-                .insert([{
-                    user_id: userId,
-                    type: 'Deposit',
-                    amount: amount_myr,
-                    amount_usd: amount_usd,
-                    status: 'Approved',
-                    ref_id: finalRefId,
-                    metadata: { description: `Automated Deposit (RM ${amount_myr}) - USD Equiv: $${amount_usd.toFixed(2)}` }
-                }]);
-
-            if (txError) throw txError;
-
-            // Notify the user that their auto-deposit was credited
-            if (currentProfile?.email) {
-                sendDepositApprovedEmail(
-                    currentProfile.email,
-                    currentProfile.full_name || currentProfile.email,
-                    amount_usd.toFixed(2),
-                    'USD'
-                ).catch(e => console.error('Email Error:', e));
+            if (credit.credited) {
+                const { data: profile } = await service
+                    .from('profiles')
+                    .select('email, full_name')
+                    .eq('id', userId)
+                    .maybeSingle();
+                if (profile?.email) {
+                    sendDepositApprovedEmail(
+                        profile.email,
+                        profile.full_name || profile.email,
+                        Number(credit.amount_usd).toFixed(2),
+                        'USD'
+                    ).catch(e => console.error('Email Error:', e));
+                }
             }
 
             return NextResponse.json({ success: true, message: 'Payment processed and credited' });
@@ -136,9 +109,9 @@ export async function POST(request: Request) {
 
         return NextResponse.json({ success: false, message: 'Payment not successful' });
 
-    } catch (err: any) {
+    } catch (err) {
         console.error('Callback Error:', err);
-        return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+        return NextResponse.json({ success: false, message: 'Payment could not be processed' }, { status: 500 });
     }
 }
 

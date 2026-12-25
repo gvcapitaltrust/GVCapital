@@ -1,16 +1,11 @@
 import { Suspense } from "react";
+import PageSkeleton from "@/components/PageSkeleton";
 import WalletAddressesClient from "./WalletAddressesClient";
 
-export default function WalletAddressesPage({ searchParams }: { searchParams: any }) {
-    const lang = searchParams?.lang === "zh" ? "zh" : "en";
+export default async function WalletAddressesPage({ searchParams }: { searchParams: Promise<{ lang?: string }> }) {
+    const lang = (await searchParams).lang === "zh" ? "zh" : "en";
     return (
-        <Suspense
-            fallback={
-                <div className="flex items-center justify-center p-20">
-                    <div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div>
-                </div>
-            }
-        >
+        <Suspense fallback={<PageSkeleton />}>
             <WalletAddressesClient lang={lang} />
         </Suspense>
     );

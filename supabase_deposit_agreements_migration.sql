@@ -47,10 +47,7 @@ CREATE POLICY "deposit_agreements_self_read" ON public.deposit_agreements
 
 -- User can insert only their own row. No UPDATE/DELETE policies → immutable.
 DROP POLICY IF EXISTS "deposit_agreements_self_insert" ON public.deposit_agreements;
-CREATE POLICY "deposit_agreements_self_insert" ON public.deposit_agreements
-    FOR INSERT WITH CHECK (
-        user_id = auth.uid()
-    );
+-- No insert policy: rows are written by the server when a client signs.
 
 -- Realtime so the client unlocks the moment a row is inserted
 DO $$

@@ -15,6 +15,7 @@ export function middleware(request: NextRequest) {
     if (!isAuthenticated) {
         const loginUrl = new URL('/login', request.url);
         loginUrl.searchParams.set('redirect', pathname);
+        if (request.nextUrl.searchParams.get('lang') === 'zh') loginUrl.searchParams.set('lang', 'zh');
         return NextResponse.redirect(loginUrl);
     }
 

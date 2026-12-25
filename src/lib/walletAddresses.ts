@@ -32,6 +32,35 @@ export function isWalletNetwork(s: unknown): s is WalletNetwork {
     return typeof s === "string" && (WALLET_NETWORKS as readonly string[]).includes(s);
 }
 
+const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
+const ADDRESS_FORMAT: Record<WalletNetwork, RegExp> = {
+    tron: new RegExp(`^T${BASE58}{33}$`),
+    sol: new RegExp(`^${BASE58}{32,44}$`),
+    bep20: /^0x[0-9a-fA-F]{40}$/,
+    erc20: /^0x[0-9a-fA-F]{40}$/,
+};
+
+/** Catches an address from another network or with missing characters. It cannot tell whose wallet it is. */
+export const isAddressFor = (network: WalletNetwork, address: string) => ADDRESS_FORMAT[network].test(address);
+
+/** The QR images in /public, and the only address each one may be shown for. */
+const BUNDLED_QR: Record<WalletNetwork, { address: string; url: string }> = {
+    tron: { address: "TQonQePMsP5yWAdDKJKFpt7NciiSAN8Bc2", url: "/usdt-qr.png" },
+    sol: { address: "BkR8i2ckroRMejUbA5B6zctAn5ZKTDotE9zgAoJdGVX2", url: "/usdt-sol-qr.png" },
+    bep20: { address: "0x2d323ec311d87283e23e919cd3288e013e84ebbb", url: "/usdt-bep20-qr.png" },
+    erc20: { address: "0x2d323ec311d87283e23e919cd3288e013e84ebbb", url: "/usdt-erc20-qr.png" },
+};
+
+/** The QR image for an address, or null: no QR code is safer than one for another wallet. */
+export function walletQrUrl(row: Pick<WalletAddressRow, "address" | "qr_path"> | undefined, network: WalletNetwork, storageUrl: string): string | null {
+    if (!row) return null;
+    if (row.qr_path) return `${storageUrl}/storage/v1/object/public/wallet-qr/${row.qr_path}`;
+    return row.address === BUNDLED_QR[network].address ? BUNDLED_QR[network].url : null;
+}
+
+/** True for a key made by buildQrStoragePath for this network. */
+export const isQrPathFor = (network: WalletNetwork, path: string) => new RegExp(`^${network}/\\d+\\.png$`).test(path);
+
 /**
  * Build a deterministic storage key for a wallet QR upload. Each upload is
  * timestamped so old QRs are preserved in the bucket for audit/recovery.

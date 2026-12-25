@@ -1,9 +1,11 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useRef } from "react";
-import { supabase, MASTER_ADMIN_EMAIL } from "@/lib/supabaseClient";
-import { useRouter, usePathname } from "next/navigation";
-import { generateUUID, safeStorage } from "@/lib/authUtils";
+import { supabase } from "@/lib/supabaseClient";
+import { useRouter } from "next/navigation";
+import { generateUUID, safeStorage, setAuthCookie } from "@/lib/authUtils";
+import { inLang } from "@/components/Feedback";
+import { computeLedger } from "@/lib/ledger";
 
 interface AuthContextType {
     user: any;
@@ -59,10 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const initSession = async () => {
             const { data: { session: s } } = await supabase.auth.getSession();
             if (s) {
-                // Stabilize session cookie: Use Secure flag and ensure SameSite=Lax for compatibility
-                const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-                const secureFlag = isLocalhost ? "" : " Secure;";
-                document.cookie = `gv-auth-v1=${encodeURIComponent(s.access_token)}; path=/; max-age=31536000; SameSite=Lax;${secureFlag}`;
+                setAuthCookie(s.access_token);
                 
                 setLastLoginTime(Date.now()); // Set initial login time to enable the grace period after redirect
                 currentUserId.current = s.user.id;
@@ -74,10 +73,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         initSession();
 
         const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
-            console.log(`[AUTH EVENT]: ${event}`);
-            
             if (event === 'SIGNED_OUT') {
-                document.cookie = `gv-auth-v1=; path=/; max-age=0;`;
+                setAuthCookie(null);
                 setUser(null);
                 setRole("User");
                 setIsVerified(false);
@@ -91,16 +88,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setSession(null);
                 setLoading(false);
                 if (window.location.pathname.startsWith('/dashboard') || window.location.pathname.startsWith('/admin')) {
-                    router.push("/login");
+                    router.push(`/login?lang=${inLang("en", "zh")}`);
                 }
                 return;
             }
 
+            if (s) setAuthCookie(s.access_token); // also on hourly refresh, or the cookie goes stale
+
             // Stable Identity Check: Only trigger if the user ID changed or explicitly signed in
             if (s && (s.user.id !== currentUserId.current || event === 'SIGNED_IN')) {
-                const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-                const secureFlag = isLocalhost ? "" : " Secure;";
-                document.cookie = `gv-auth-v1=${encodeURIComponent(s.access_token)}; path=/; max-age=31536000; SameSite=Lax;${secureFlag}`;
                 if (event === 'SIGNED_IN') {
                     setLastLoginTime(Date.now());
                 }
@@ -146,9 +142,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         activeSessionsFromDB: activeSessions,
                         isWithinGracePeriod
                     });
-                    document.cookie = `gv-auth-v1=; path=/; max-age=0;`;
+                    setAuthCookie(null);
                     await supabase.auth.signOut();
-                    window.location.href = "/login?error=multiple_devices";
+                    window.location.href = `/login?error=multiple_devices&lang=${inLang("en", "zh")}`;
                     return;
                 }
 
@@ -165,23 +161,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 // Fetch transactions for stable USD profit calculation
                 const { data: txs } = await supabase
                     .from('transactions')
-                    .select('type, amount, status, metadata, original_currency_amount')
-                    .eq('user_id', uid)
-                    .in('status', ['Approved', 'Completed', 'Pending Release']);
-
-                const totalProfitUSD = (txs || []).filter((t: any) => {
-                    const type = (t.type || "").toLowerCase();
-                    const category = (t.metadata?.adjustment_category || "").toLowerCase();
-                    const isDividendOrBonus = 
-                        type === 'dividend' || 
-                        type === 'bonus' ||
-                        category === 'dividend' || 
-                        category === 'bonus';
-                    return isDividendOrBonus && t.status !== 'Pending Release';
-                }).reduce((acc: number, t: any) => acc + Number(t.original_currency_amount ?? (Number(t.amount || 0) / rate)), 0);
+                    .select('type, amount, status, metadata, original_currency_amount, created_at, transfer_date')
+                    .eq('user_id', uid);
 
                 const currentBalanceUSD = profile.balance_usd ?? (Number(profile.balance || 0) / rate);
                 setBalanceUSD(currentBalanceUSD);
+                const totalProfitUSD = computeLedger(txs || [], currentBalanceUSD, rate).profitUSD;
                 
                 const assetsRM = Number(profile.balance || 0) + Number(profile.profit || 0);
                 
@@ -189,13 +174,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setTotalAssets(assetsRM);
                 setTotalAssetsUSD(currentBalanceUSD + totalProfitUSD);
                 setUser({ ...session.user, ...profile, profit_usd: totalProfitUSD });
-            } else if (session?.user && !isFetching.current) {
-                // Profile missing but auth session exists -> User was likely deleted by admin
-                console.warn("[AUTH] Profile missing for active session. Signing out...");
-                document.cookie = `gv-auth-v1=; path=/; max-age=0;`;
-                await supabase.auth.signOut();
-                // Force a hard reload to the login page to fully clear all local states and break any redirect loops
-                window.location.href = "/login?error=account_deleted";
             }
         } catch (err) {
             console.error("[AUTH] Fetch failed:", err);
@@ -224,14 +202,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 table: 'profiles', 
                 filter: `id=eq.${uid}` 
             }, (payload) => {
-                console.log("[AUTH] Profile update detected, refreshing...");
-                
                 // Optimized check: If the update was specifically for 'active_sessions' and it's not us, logout immediately
                 const activeSessions = payload.new?.active_sessions;
                 if (Array.isArray(activeSessions) && deviceId && !activeSessions.includes(deviceId)) {
                     console.warn("[AUTH] Session mismatch detected via REALTIME. Signing out...");
                     supabase.auth.signOut().then(() => {
-                        window.location.href = "/login?error=multiple_devices";
+                        window.location.href = `/login?error=multiple_devices&lang=${inLang("en", "zh")}`;
                     });
                     return;
                 }
@@ -249,7 +225,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLoading(true);
         isFetching.current = false; // Force unlock
         const { data: { session: s } } = await supabase.auth.refreshSession();
-        setSession(s);
+        if (s) setSession(s);
+        else setLoading(false);
     };
 
     return (

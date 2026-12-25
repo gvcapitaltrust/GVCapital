@@ -1,9 +1,13 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "./AuthProvider";
-import { getTierByAmount } from "@/lib/tierUtils";
+import { computeLedger, txUSD, withdrawalBreakdown } from "@/lib/ledger";
+import { localToday } from "@/lib/fundCalendar";
+import { auditEntries, type AuditEntry } from "@/lib/auditLog";
+import { fetchAll } from "@/lib/fetchAll";
+import { supabase } from "@/lib/supabaseClient";
+import { confirmAction, inLang, notify } from "@/components/Feedback";
 import {
     sendKYCVerificationEmailsAction,
     sendKYCRejectionEmailAction,
@@ -19,9 +23,9 @@ import {
 interface AdminContextType {
     users: any[];
     kycQueue: any[];
+    kycDrafts: any[];
     deposits: any[];
     withdrawals: any[];
-    salesData: any[];
     platformStats: {
         totalBalance: number;
         totalBalanceUSD: number;
@@ -34,7 +38,7 @@ interface AdminContextType {
     };
     forexHistory: any[];
     verificationLogs: any[];
-    combinedAuditLogs: any[];
+    combinedAuditLogs: AuditEntry[];
     loading: boolean;
     forexRate: number;
     forexSpread: number;
@@ -43,31 +47,28 @@ interface AdminContextType {
     fundAccountMembers: any[];
     fundAccountPerformance: any[];
     showToast: (msg: string) => void;
-    refreshData: () => Promise<void>;
-    handleApproveDeposit: (tx: any) => Promise<void>;
-    handleRejectDeposit: (tx: any) => Promise<void>;
-    handleApproveWithdrawal: (tx: any) => Promise<void>;
-    handleCompleteWithdrawal: (tx: any) => Promise<void>;
-    handleRejectWithdrawal: (tx: any, reason: string) => Promise<void>;
-    handleAdjustBalance: (user: any, amount: number, type: "balance" | "profit", reason: string) => Promise<void>;
-    handleApproveKyc: (userId: string) => Promise<void>;
-    handleRejectKyc: (userId: string, reason: string) => Promise<void>;
-    handleUpdatePortfolio: (userId: string, data: any) => Promise<void>;
+    refreshData: (isSilent?: boolean) => Promise<void>;
+    handleApproveDeposit: (tx: any) => Promise<boolean>;
+    handleRejectDeposit: (tx: any) => Promise<boolean>;
+    handleApproveWithdrawal: (tx: any) => Promise<boolean>;
+    handleCompleteWithdrawal: (tx: any) => Promise<boolean>;
+    handleRejectWithdrawal: (tx: any, reason: string) => Promise<boolean>;
+    handleAdjustBalance: (user: any, amount: number, type: "balance" | "profit", reason: string) => Promise<boolean>;
+    handleApproveKyc: (userId: string) => Promise<boolean>;
+    handleRejectKyc: (userId: string, reason: string) => Promise<boolean>;
+    handleUpdatePortfolio: (userId: string, data: any) => Promise<boolean>;
     handleResetUserPassword: (email: string) => Promise<void>;
-    handleUpdateForexRate: (newRate: number) => Promise<void>;
-    handleUpdateForexSpread: (newSpread: number) => Promise<void>;
-    handleUpdatePassword: (password: string) => Promise<void>;
-    handleSetAdminRole: (userId: string, makeAdmin: boolean) => Promise<void>;
-    handleDeleteUser: (userId: string) => Promise<void>;
-    handleToggleUserStatus: (userId: string, isDeactivated: boolean) => Promise<void>;
+    handleUpdateExchangeRate: (rate: number, spread: number) => Promise<boolean>;
+    handleDeleteUser: (userId: string) => Promise<boolean>;
+    handleToggleUserStatus: (userId: string, isDeactivated: boolean) => Promise<boolean>;
     getUserWithdrawalMethods: (userId: string) => Promise<any[]>;
     // Fund Account CRUD
-    handleCreateFundAccount: (data: any) => Promise<void>;
-    handleUpdateFundAccount: (id: string, data: any) => Promise<void>;
-    handleAssignUserToFundAccount: (fundAccountId: string, userId: string, allocatedAmountUsd: number) => Promise<void>;
+    handleCreateFundAccount: (data: any) => Promise<true | undefined>;
+    handleUpdateFundAccount: (id: string, data: any) => Promise<true | undefined>;
+    handleAssignUserToFundAccount: (fundAccountId: string, userId: string, allocatedAmountUsd: number) => Promise<true | undefined>;
     handleRemoveUserFromFundAccount: (memberId: string) => Promise<void>;
-    handleAddPerformanceSnapshot: (fundAccountId: string, data: any) => Promise<void>;
-    handleEditPerformanceSnapshot: (snapshotId: string, fundAccountId: string, data: any) => Promise<void>;
+    handleAddPerformanceSnapshot: (fundAccountId: string, data: any) => Promise<true | undefined>;
+    handleEditPerformanceSnapshot: (snapshotId: string, fundAccountId: string, data: any) => Promise<true | undefined>;
     handleDeletePerformanceSnapshot: (snapshotId: string) => Promise<void>;
 }
 
@@ -77,711 +78,335 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     const { user: authUser } = useAuth();
     const [users, setUsers] = useState<any[]>([]);
     const [kycQueue, setKycQueue] = useState<any[]>([]);
+    const [kycDrafts, setKycDrafts] = useState<any[]>([]);
     const [deposits, setDeposits] = useState<any[]>([]);
     const [withdrawals, setWithdrawals] = useState<any[]>([]);
-    const [salesData, setSalesData] = useState<any[]>([]);
     const [platformStats, setPlatformStats] = useState({ totalBalance: 0, totalBalanceUSD: 0, totalProfit: 0, totalProfitUSD: 0, totalAssets: 0, totalAssetsUSD: 0, userCount: 0, verifiedCount: 0 });
     const [forexHistory, setForexHistory] = useState<any[]>([]);
     const [verificationLogs, setVerificationLogs] = useState<any[]>([]);
-    const [combinedAuditLogs, setCombinedAuditLogs] = useState<any[]>([]);
+    const [combinedAuditLogs, setCombinedAuditLogs] = useState<AuditEntry[]>([]);
     const [forexRate, setForexRate] = useState(4.0); // Default fallback
     const [forexSpread, setForexSpread] = useState(0.20);
     const [loading, setLoading] = useState(true);
-    const [toast, setToast] = useState<{ message: string; visible: boolean }>({ message: "", visible: false });
     // Fund Accounts
     const [fundAccounts, setFundAccounts] = useState<any[]>([]);
     const [fundAccountMembers, setFundAccountMembers] = useState<any[]>([]);
     const [fundAccountPerformance, setFundAccountPerformance] = useState<any[]>([]);
 
-    const showToast = useCallback((msg: string) => {
-        setToast({ message: msg, visible: true });
-        setTimeout(() => setToast({ message: "", visible: false }), 5000);
-    }, []);
+    const showToast = useCallback((msg: string) => notify(msg, "success"), []);
 
     const fetchData = useCallback(async (isSilent = false) => {
         if (!isSilent) setLoading(true);
         try {
-            // 1. Fetch Transactions
-            const { data: txList } = await supabase
-                .from('transactions')
-                .select('*, profiles(*)')
-                .order('created_at', { ascending: false });
+            // 1. Rate first: every USD figure below may need it
+            const { data: settings, error: settingsError } = await supabase
+                .from('platform_settings')
+                .select('key, value')
+                .in('key', ['usd_to_myr_rate', 'forex_spread_rm']);
+            if (settingsError) throw settingsError;
+            const setting = (key: string) => settings?.find((row) => row.key === key)?.value;
+            const forexRate = Number(setting('usd_to_myr_rate')) || 4.4;
+            const forexSpread = Number(setting('forex_spread_rm') ?? 0.20);
+            setForexRate(forexRate);
+            setForexSpread(forexSpread);
 
-            // 2. Fetch Profiles (All for global management)
-            const { data: profileList } = await supabase
-                .from('profiles')
-                .select('*')
-                .order('created_at', { ascending: false });
+            // 2. Profiles and transactions
+            const [profileList, rawTxs] = await Promise.all([
+                fetchAll<any>((from, to) => supabase.from('profiles').select('*')
+                    .order('created_at', { ascending: false }).order('id').range(from, to)),
+                fetchAll<any>((from, to) => supabase.from('transactions').select('*')
+                    .order('created_at', { ascending: false }).order('id').range(from, to)),
+            ]);
+            const profileById = new Map(profileList.map((p) => [p.id, p]));
+            const txList = rawTxs.map((t) => ({ ...t, profiles: profileById.get(t.user_id) ?? null }));
+            const txsByUser = new Map<string, any[]>();
+            rawTxs.forEach((t) => {
+                const list = txsByUser.get(t.user_id);
+                if (list) list.push(t); else txsByUser.set(t.user_id, [t]);
+            });
 
-            // 3. Fetch KYC Queue (Specifically all users with 'Pending' status)
-            const { data: kycPendingList } = await supabase
-                .from('profiles')
-                .select('*')
-                .in('kyc_status', ['Pending', 'Draft'])
-                .order('created_at', { ascending: false });
+            const enrichedUsers = profileList.map((p: any) => {
+                const balanceUSD = Number(p.balance_usd ?? 0);
+                const ledger = computeLedger(txsByUser.get(p.id) ?? [], balanceUSD, forexRate);
+                const withdrawableBalanceUSD = ledger.matureCapitalUSD + ledger.profitUSD;
 
-            if (profileList && txList) {
-                const now = new Date();
-                const enrichedUsers = profileList.map((p: any) => {
-                    const allUserTxs = txList.filter((t: any) => t.user_id === p.id);
-                    const approvedTxs = allUserTxs.filter((t: any) => ['Approved', 'Completed', 'Pending Release'].includes(t.status));
-                    
-                    // 1. Chronological Ledger Simulation (Matches User Dashboard)
-                    const chronTxs = [...allUserTxs].sort((a, b) => 
-                        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-                    );
+                return {
+                    ...p,
+                    total_investment: balanceUSD * forexRate,
+                    total_investment_usd: balanceUSD,
+                    withdrawable_balance: withdrawableBalanceUSD * (forexRate - forexSpread),
+                    withdrawable_balance_usd: withdrawableBalanceUSD,
+                    locked_capital: ledger.lockedCapitalUSD * forexRate,
+                    locked_capital_usd: ledger.lockedCapitalUSD,
+                    profit_usd: ledger.profitUSD,
+                    total_assets_usd: balanceUSD + ledger.profitUSD,
+                    mature_capital_usd: ledger.matureCapitalUSD,
+                    next_maturity_date: ledger.unlockDate,
+                    last_deposit_date: ledger.lastDepositDate,
+                    lock_months: ledger.lockMonths,
+                    dividend_wallet_usd: ledger.profitUSD,
+                    total_withdrawn_usd: ledger.totalWithdrawnUSD
+                };
+            });
 
-                    let virtualProfit = 0;
-                    chronTxs.forEach(t => {
-                        const type = (t.type || "").toLowerCase();
-                        const category = (t.metadata?.adjustment_category || "").toLowerCase();
-                        const reason = (t.metadata?.reason || "").toLowerCase();
-                        const isDivOrBonus = type === 'dividend' || type === 'bonus' || category === 'dividend' || category === 'bonus' || category === 'profit' || reason.includes('dividend');
-                        
-                        if (isDivOrBonus && ['Approved', 'Completed'].includes(t.status)) {
-                            const amt = Number(t.original_currency_amount ?? (Number(t.amount || 0) / forexRate));
-                            virtualProfit += amt;
-                        }
+            setUsers(enrichedUsers);
+            setKycQueue(enrichedUsers.filter((u) => u.kyc_status === 'Pending' && !u.archived_at));
+            setKycDrafts(enrichedUsers.filter((u) => u.kyc_status === 'Draft' && !u.archived_at && u.role !== 'admin'));
 
-                        if (type === 'withdrawal' && !['Rejected'].includes(t.status)) {
-                            const amt = Number(t.original_currency_amount ?? (Math.abs(Number(t.amount || 0)) / forexRate));
-                            if (t.metadata?.profit_portion !== undefined) {
-                                virtualProfit = Math.max(0, virtualProfit - Number(t.metadata.profit_portion));
-                            } else {
-                                virtualProfit = Math.max(0, virtualProfit - Math.min(virtualProfit, amt));
-                            }
-                        }
-                    });
+            // Calculate Global Platform Stats using Unified enrichedUsers
+            const stats = enrichedUsers.reduce((acc: any, p: any) => {
+                const currentBalanceUSD = p.total_investment_usd;
+                const currentProfitUSD = p.profit_usd;
+                return {
+                    totalBalance: acc.totalBalance + (currentBalanceUSD * forexRate),
+                    totalBalanceUSD: acc.totalBalanceUSD + currentBalanceUSD,
+                    totalProfit: acc.totalProfit + (currentProfitUSD * forexRate),
+                    totalProfitUSD: acc.totalProfitUSD + currentProfitUSD,
+                    totalAssets: acc.totalAssets + (currentBalanceUSD + currentProfitUSD) * forexRate,
+                    totalAssetsUSD: acc.totalAssetsUSD + currentBalanceUSD + currentProfitUSD,
+                    userCount: acc.userCount + 1,
+                    verifiedCount: acc.verifiedCount + (p.kyc_status === 'Verified' ? 1 : 0)
+                };
+            }, { totalBalance: 0, totalBalanceUSD: 0, totalProfit: 0, totalProfitUSD: 0, totalAssets: 0, totalAssetsUSD: 0, userCount: 0, verifiedCount: 0 });
+            setPlatformStats(stats as any);
 
-                    const profitUSD = virtualProfit;
-                    const balanceUSD = Number(p.balance_usd ?? 0);
-                    const totalInvestmentUSD = balanceUSD; 
-                    const totalAssetsUSD = balanceUSD + profitUSD;
-                    
-                    const currentTier = getTierByAmount(totalInvestmentUSD);
-                    const lockPeriodDays = currentTier.lockInDays || 180;
-                    
-                    let nextMaturityDate: Date | null = null;
-                    const lockedCapitalUSD = approvedTxs.filter((t: any) => {
-                        const type = (t.type || "").toLowerCase();
-                        const category = (t.metadata?.adjustment_category || "").toLowerCase();
-                        const isCapital = (type === 'deposit' || type === 'adjustment') && 
-                                         category !== 'dividend' && 
-                                         category !== 'profit' && 
-                                         category !== 'bonus';
-                        return isCapital;
-                    }).reduce((acc: number, tx: any) => {
-                        const rawDate = tx.transfer_date || tx.created_at;
-                        const txDate = new Date(rawDate);
-                        if (isNaN(txDate.getTime())) return acc;
-                        const maturityDate = new Date(txDate.getTime() + lockPeriodDays * 24 * 60 * 60 * 1000);
-                        const diffDays = (now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24);
-                        
-                        if (diffDays < lockPeriodDays) {
-                            if (!nextMaturityDate || maturityDate < nextMaturityDate) {
-                                nextMaturityDate = maturityDate;
-                            }
-                            return acc + Number(tx.original_currency_amount ?? (Number(tx.amount || 0) / forexRate));
-                        }
-                        return acc;
-                    }, 0);
-
-                    // 3. Liquidity Distribution
-                    const matureCapitalUSD = Math.max(0, balanceUSD - lockedCapitalUSD);
-                    const withdrawableBalanceUSD = matureCapitalUSD + profitUSD;
-                    
-                    const withdrawableBalanceRM = withdrawableBalanceUSD * (forexRate - forexSpread);
-                    const lockedCapitalRM = lockedCapitalUSD * (forexRate + forexSpread);
-                    const totalInvestmentRM = balanceUSD * forexRate;
-
-                    const totalWithdrawnUSD = allUserTxs.filter((t: any) => 
-                        t.type === 'Withdrawal' && 
-                        ['Approved', 'Completed', 'Pending Release', 'Pending'].includes(t.status)
-                    ).reduce((acc: number, t: any) => acc + Number(t.original_currency_amount ?? (Math.abs(Number(t.amount || 0)) / forexRate)), 0);
-
-                    // Robust Referral Count Calculation (UUID + Username merge)
-                    const referralCount = profileList.filter((u: any) => 
-                        u.referred_by === p.id || 
-                        (p.username && u.referred_by_username?.toLowerCase() === p.username.toLowerCase())
-                    ).length;
-
-                    return {
-                        ...p,
-                        total_investment: totalInvestmentRM,
-                        total_investment_usd: totalInvestmentUSD,
-                        withdrawable_balance: withdrawableBalanceRM,
-                        withdrawable_balance_usd: withdrawableBalanceUSD,
-                        locked_capital: lockedCapitalRM,
-                        locked_capital_usd: lockedCapitalUSD,
-                        profit_usd: profitUSD,
-                        total_assets_usd: totalAssetsUSD,
-                        mature_capital_usd: matureCapitalUSD,
-                        next_maturity_date: nextMaturityDate,
-                        dividend_wallet_usd: profitUSD,
-                        total_withdrawn_usd: totalWithdrawnUSD,
-                        referral_count: referralCount
-                    };
-                });
-
-                setUsers(enrichedUsers);
-                setKycQueue(kycPendingList || []);
-
-                // Calculate Global Platform Stats using Unified enrichedUsers
-                const stats = enrichedUsers.reduce((acc: any, p: any) => {
-                    const currentBalanceUSD = p.total_investment_usd;
-                    const currentProfitUSD = p.profit_usd;
-                    return {
-                        totalBalance: acc.totalBalance + (currentBalanceUSD * forexRate),
-                        totalBalanceUSD: acc.totalBalanceUSD + currentBalanceUSD,
-                        totalProfit: acc.totalProfit + (currentProfitUSD * forexRate),
-                        totalProfitUSD: acc.totalProfitUSD + currentProfitUSD,
-                        totalAssets: acc.totalAssets + (currentBalanceUSD + currentProfitUSD) * forexRate,
-                        totalAssetsUSD: acc.totalAssetsUSD + currentBalanceUSD + currentProfitUSD,
-                        userCount: acc.userCount + 1,
-                        verifiedCount: acc.verifiedCount + (p.kyc_status === 'Verified' ? 1 : 0)
-                    };
-                }, { totalBalance: 0, totalBalanceUSD: 0, totalProfit: 0, totalProfitUSD: 0, totalAssets: 0, totalAssetsUSD: 0, userCount: 0, verifiedCount: 0 });
-                setPlatformStats(stats as any);
-
-                // 6. Fetch Sales Data & Synchronize USD Totals using Unified enrichedUsers
-                const { data: sales } = await supabase
-                    .from('sales_leaderboard')
-                    .select('*')
-                    .order('total_referred_capital', { ascending: false });
-
-                if (sales) {
-                    const preciseSalesData = sales.map(agent => {
-                        const referredUsers = enrichedUsers.filter((u: any) => u.referred_by_username === agent.agent_username);
-                        const totalUSD = referredUsers.reduce((sum: number, u: any) => sum + Number(u.total_investment_usd || 0), 0);
-                        const totalRM = referredUsers.reduce((sum: number, u: any) => sum + Number(u.total_investment || 0), 0);
-                        return {
-                            ...agent,
-                            total_referred_capital: totalRM,
-                            total_referred_capital_usd: totalUSD
-                        };
-                    });
-                    setSalesData(preciseSalesData);
-                }
-
-                if (txList) {
-                    setDeposits(txList.filter((t: any) => t.type?.toLowerCase() === 'deposit'));
-                    setWithdrawals(txList.filter((t: any) => t.type?.toLowerCase() === 'withdrawal'));
-                }
-            }
+            setDeposits(txList.filter((t: any) => t.type?.toLowerCase() === 'deposit'));
+            setWithdrawals(txList.filter((t: any) => t.type?.toLowerCase() === 'withdrawal'));
 
             // 4. Fetch Verification Logs
-            const { data: logs } = await supabase
-                .from('verification_logs')
-                .select('*')
-                .order('created_at', { ascending: false });
-            
-            if (logs) setVerificationLogs(logs);
+            const logs = await fetchAll<any>((from, to) => supabase.from('verification_logs').select('*')
+                .order('created_at', { ascending: false }).order('id').range(from, to));
+            setVerificationLogs(logs);
 
             // 5. Combine Audit Logs
-            const financialTxs = txList?.filter((t: any) => ['Approved', 'Pending Release', 'Completed'].includes(t.status)) || [];
-            const mergedLogs = [
-                ...(logs || []).map(l => ({ ...l, auditType: 'verification', action: l.action_taken })),
-                ...financialTxs.map(t => ({
-                    id: t.id,
-                    created_at: t.created_at,
-                    admin_username: t.metadata?.processed_by_name || 'System',
-                    user_email: t.profiles?.email || 'Unknown',
-                    action: t.type === 'Deposit' ? 'Deposit Approved' : 
-                            t.type === 'Withdrawal' ? (t.status === 'Pending Release' ? 'Withdrawal Accepted' : 'Withdrawal Released') : 
-                            t.type === 'Audit' ? t.metadata?.action : 
-                            t.type === 'Dividend' ? 'Dividend Received' :
-                            t.type === 'Bonus' ? 'Bonus Awarded' :
-                            t.type === 'Penalty' ? 'Withdrawal Penalty' :
-                            'Adjustment',
-                    processed_by_name: t.metadata?.processed_by_name,
-                    rejection_reason: t.metadata?.reason || t.metadata?.description || `${t.type} processed (${t.status})`,
-                    auditType: 'transaction',
-                    amount: t.amount,
-                    original_currency: t.original_currency,
-                    original_currency_amount: t.original_currency_amount,
-                    txType: t.type
-                }))
-            ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-            setCombinedAuditLogs(mergedLogs);
+            setCombinedAuditLogs(auditEntries(txList, logs, profileById, forexRate));
 
 
 
             // 7. Fetch Forex History
-            const { data: fHistory } = await supabase
+            const { data: fHistory, error: historyError } = await supabase
                 .from('forex_history')
                 .select('*')
                 .order('created_at', { ascending: false })
-                .limit(10);
-            if (fHistory) setForexHistory(fHistory);
-
-            const { data: fRate } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'usd_to_myr_rate')
-                .single();
-            if (fRate) setForexRate(Number(fRate.value || 4.0));
-
-            // 9. Fetch Current Forex Spread
-            const { data: fSpread } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'forex_spread_rm')
-                .maybeSingle();
-            if (fSpread) setForexSpread(Number(fSpread.value || 0.20));
+                .limit(200);
+            if (historyError) throw historyError;
+            setForexHistory(fHistory);
 
             // 10. Fetch Fund Accounts
-            const { data: faList } = await supabase
+            const { data: faList, error: fundsError } = await supabase
                 .from('fund_accounts')
                 .select('*')
                 .order('created_at', { ascending: false });
-            if (faList) setFundAccounts(faList);
+            if (fundsError) throw fundsError;
+            setFundAccounts(faList);
 
-            const { data: famList } = await supabase
+            setFundAccountMembers(await fetchAll<any>((from, to) => supabase
                 .from('fund_account_members')
                 .select('*, profiles(id, full_name, email, username, balance_usd)')
-                .order('joined_at', { ascending: false });
-            if (famList) setFundAccountMembers(famList);
+                .order('joined_at', { ascending: false }).order('id').range(from, to)));
 
-            const { data: fapList } = await supabase
-                .from('fund_account_performance')
-                .select('*')
-                .order('snapshot_date', { ascending: false });
-            if (fapList) setFundAccountPerformance(fapList);
+            const fapList = await fetchAll<any>((from, to) => supabase.from('fund_account_performance').select('*')
+                .order('snapshot_date', { ascending: false }).order('id').range(from, to));
+            setFundAccountPerformance(fapList);
 
         } catch (error) {
             console.error("Error fetching admin data:", error);
+            notify(inLang("Could not load the data. Please refresh the page.", "无法加载资料，请刷新页面。"));
         } finally {
             if (!isSilent) setLoading(false);
         }
     }, []);
 
+    const usd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const clientOf = (tx: any) => users.find((u) => u.id === tx.user_id) ?? tx.profiles;
+    const nameOf = (user: any) => user?.full_name || user?.email || "-";
+    const labels = () => ({
+        client: inLang("Client", "客户"),
+        amount: inLang("Amount", "金额"),
+        result: inLang("Result", "结果"),
+    });
+
+    /** Runs one database action; the database does all of it or none of it. */
+    const runMoneyAction = async (fn: string, args: Record<string, unknown>, success: string) => {
+        const { error } = await supabase.rpc(fn, args);
+        if (error) notify(error.message);
+        else showToast(success);
+        fetchData(true);
+        return !error;
+    };
+
     const handleApproveDeposit = async (tx: any) => {
-        try {
-            const { error: rpcError } = await supabase.rpc('approve_deposit', {
-                p_tx_id: tx.id,
-                p_user_id: tx.user_id,
-                p_amount: Number(tx.amount || 0)
-            });
-            if (rpcError) throw rpcError;
-
-            const amountUSD = Number(tx.original_currency_amount ?? (Number(tx.amount || 0) / forexRate));
-            const currentUSD = tx.profiles?.balance_usd ?? (Number(tx.profiles?.balance || 0) / forexRate);
-
-            await supabase.from('profiles').update({
-                balance_usd: currentUSD + amountUSD,
-                balance: 0 // Record only in USD from now on
-            }).eq('id', tx.user_id);
-
-            await supabase.from('transactions').update({
-                metadata: {
-                    ...tx.metadata,
-                    processed_by_name: authUser?.user_metadata?.full_name || "Admin",
-                    processed_by_id: authUser?.id,
-                    processed_by_email: authUser?.email,
-                    approved_at: new Date().toISOString()
-                }
-            }).eq('id', tx.id);
-            
-            
-            // Send Email for Deposit Approved (credited)
-            sendDepositApprovedEmailAction(
-                tx.profiles?.email,
-                tx.profiles?.full_name || tx.profiles?.email,
-                amountUSD.toString(),
-                "USD"
-            ).catch(e => console.error("Email Error:", e));
-
-            showToast("Deposit approved successfully.");
-            fetchData();
-        } catch (error: any) {
-            alert(error.message);
+        const user = clientOf(tx);
+        const amountUSD = txUSD(tx, forexRate);
+        const l = labels();
+        const confirmed = await confirmAction({
+            title: inLang("Approve this deposit?", "批准此笔存款？"),
+            rows: [
+                [l.client, nameOf(user)],
+                [l.amount, usd(amountUSD)],
+                [l.result, inLang(
+                    `Principal becomes ${usd(Number(user?.balance_usd || 0) + amountUSD)}`,
+                    `本金变为 ${usd(Number(user?.balance_usd || 0) + amountUSD)}`)],
+            ],
+            confirmLabel: inLang("Approve", "批准"),
+        });
+        if (!confirmed) return false;
+        const ok = await runMoneyAction('admin_approve_deposit', { p_tx_id: tx.id },
+            inLang("Deposit approved. The client's account is credited.", "存款已批准并入账。"));
+        if (ok && user?.email) {
+            sendDepositApprovedEmailAction(user.email, nameOf(user), amountUSD.toString(), "USD")
+                .catch(e => console.error("Email Error:", e));
         }
+        return ok;
     };
 
     const handleRejectDeposit = async (tx: any) => {
-        try {
-            const reason = "Policy violation or invalid receipt";
-            const { error: txError } = await supabase
-                .from('transactions')
-                .update({
-                    status: 'Rejected',
-                    metadata: {
-                        ...tx.metadata,
-                        processed_by_name: authUser?.user_metadata?.full_name || "Admin",
-                        processed_by_id: authUser?.id,
-                        processed_by_email: authUser?.email,
-                        reason,
-                        approved_at: new Date().toISOString()
-                    }
-                })
-                .eq('id', tx.id);
-            if (txError) throw txError;
-
-            // Send Email for Deposit Rejected
-            const amountUSD = Number(tx.original_currency_amount ?? (Number(tx.amount || 0) / forexRate));
-            sendDepositRejectedEmailAction(
-                tx.profiles?.email,
-                tx.profiles?.full_name || tx.profiles?.email,
-                amountUSD.toString(),
-                "USD",
-                reason
-            ).catch(e => console.error("Email Error:", e));
-
-            showToast("Deposit rejected.");
-            fetchData();
-        } catch (error: any) {
-            alert(error.message);
+        const reason = "Receipt could not be verified";
+        const user = clientOf(tx);
+        const amountUSD = txUSD(tx, forexRate);
+        const l = labels();
+        const confirmed = await confirmAction({
+            title: inLang("Reject this deposit?", "拒绝此笔存款？"),
+            rows: [
+                [l.client, nameOf(user)],
+                [l.amount, usd(amountUSD)],
+                [l.result, inLang("Not credited. The client will be emailed.", "不入账，并以电邮通知客户")],
+            ],
+            confirmLabel: inLang("Reject", "拒绝"),
+            danger: true,
+        });
+        if (!confirmed) return false;
+        const ok = await runMoneyAction('admin_reject_deposit', { p_tx_id: tx.id, p_reason: reason },
+            inLang("Deposit rejected.", "存款已拒绝。"));
+        if (ok && user?.email) {
+            sendDepositRejectedEmailAction(user.email, nameOf(user), amountUSD.toString(), "USD", reason)
+                .catch(e => console.error("Email Error:", e));
         }
+        return ok;
     };
 
+    const withdrawalRows = (tx: any, result: string): [string, string][] => {
+        const { grossUSD, penaltyUSD, netUSD } = withdrawalBreakdown(tx, forexRate);
+        const l = labels();
+        return [
+            [l.client, nameOf(clientOf(tx))],
+            [l.amount, usd(grossUSD)],
+            ...(penaltyUSD > 0 ? [[inLang("Penalty (40%)", "罚金 (40%)"), `-${usd(penaltyUSD)}`] as [string, string]] : []),
+            [inLang("Client receives", "客户实收"), usd(netUSD)],
+            [l.result, result],
+        ];
+    };
+
+    /** Penalty lines for the emails; null when no penalty applies. */
+    const emailBreakdown = (tx: any) => {
+        const { grossUSD, penaltyUSD, netUSD } = withdrawalBreakdown(tx, forexRate);
+        return penaltyUSD > 0 ? { grossAmount: grossUSD, penaltyAmount: penaltyUSD, netPayout: netUSD } : null;
+    };
+
+    // No email on acceptance: the client already got "Withdrawal Processing" and
+    // will get "Funds Released" on completion.
     const handleApproveWithdrawal = async (tx: any) => {
-        try {
-            // 1. Fetch current user balance/profit to calculate deduction
-            const { data: profile, error: profileFetchError } = await supabase
-                .from('profiles')
-                .select('email, full_name, balance, balance_usd, profit, bank_name, account_number, bank_account_holder, kyc_data')
-                .eq('id', tx.user_id)
-                .single();
-            
-            if (profileFetchError) throw profileFetchError;
-
-            // 2. Fetch User Transaction History for Precise Ledger Simulation
-            const { data: allUserTxs, error: txError } = await supabase
-                .from('transactions')
-                .select('*')
-                .eq('user_id', tx.user_id)
-                .order('created_at', { ascending: true });
-
-            if (txError) throw txError;
-
-            const now = new Date();
-            const currentBalanceUSD = Number(profile?.balance_usd || 0);
-            
-            // Tier-based lock period
-            const currentTier = getTierByAmount(currentBalanceUSD);
-            const lockPeriodDays = currentTier.lockInDays || 180;
-
-            // --- Chronological Ledger Simulation ---
-            const withdrawAmountUSD = Number(tx.original_currency_amount ?? (Math.abs(Number(tx.amount || 0)) / forexRate));
-            let ledgerProfitUSD = 0;
-            let ledgerLockedCapitalUSD = 0;
-            
-            const approvedTxs = (allUserTxs || []).filter(t => ['Approved', 'Completed', 'Pending Release'].includes(t.status));
-            
-            // Calculate Profit Pool
-            (allUserTxs || []).forEach(t => {
-                const type = (t.type || "").toLowerCase();
-                const category = (t.metadata?.adjustment_category || "").toLowerCase();
-                const isApproved = ['Approved', 'Completed', 'Pending Release'].includes(t.status);
-                const isDivOrBonus = type === 'dividend' || type === 'bonus' || category === 'dividend' || category === 'bonus' || category === 'profit';
-                
-                if (isDivOrBonus && isApproved) {
-                    ledgerProfitUSD += Number(t.original_currency_amount ?? (Number(t.amount || 0) / forexRate));
-                }
-
-                if (type === 'withdrawal' && t.status !== 'Rejected') {
-                    const amt = Number(t.original_currency_amount ?? (Math.abs(Number(t.amount || 0)) / forexRate));
-                    if (t.metadata?.profit_portion !== undefined) {
-                        ledgerProfitUSD = Math.max(0, ledgerProfitUSD - Number(t.metadata.profit_portion));
-                    } else {
-                        // Legacy fallback
-                        ledgerProfitUSD = Math.max(0, ledgerProfitUSD - Math.min(ledgerProfitUSD, amt));
-                    }
-                }
-            });
-
-            // Calculate Locked Capital Pool
-            ledgerLockedCapitalUSD = approvedTxs.filter(d => {
-                const type = (d.type || "").toLowerCase();
-                const category = (d.metadata?.adjustment_category || "").toLowerCase();
-                // We exclude the current withdrawal itself (which might be in 'Pending' status anyway)
-                if (type === 'withdrawal' || d.id === tx.id) return false;
-                if (category === 'dividend' || category === 'profit') return false;
-
-                const rawDate = d.transfer_date || d.created_at;
-                const txDate = new Date(rawDate);
-                if (isNaN(txDate.getTime())) return false;
-                
-                const diffDays = (now.getTime() - txDate.getTime()) / (1000 * 60 * 60 * 24);
-                return diffDays < lockPeriodDays;
-            }).reduce((acc: number, d: any) => acc + Number(d.original_currency_amount ?? (Number(d.amount || 0) / forexRate)), 0);
-
-            const withdrawableCapitalUSD = Math.max(0, currentBalanceUSD - ledgerLockedCapitalUSD);
-            
-            // Respect the user's manual source selection (Dividends vs Capital)
-            const source = tx.metadata?.withdrawal_source || "Dividends"; 
-            const sourceLimitUSD = source === 'Dividends' ? ledgerProfitUSD : withdrawableCapitalUSD;
-
-            let penaltyUSD = 0;
-            let finalPayoutUSD = withdrawAmountUSD;
-            let penaltyApplied = false;
-
-            if (withdrawAmountUSD > (sourceLimitUSD + 0.01)) {
-                // If it's a Capital withdrawal and exceeds mature funds, apply penalty on the locked portion
-                if (source === 'Capital') {
-                    const lockedPortionUSD = withdrawAmountUSD - withdrawableCapitalUSD;
-                    penaltyUSD = lockedPortionUSD * 0.4;
-                    finalPayoutUSD = withdrawAmountUSD - penaltyUSD;
-                    penaltyApplied = true;
-                } else {
-                    // For Dividends, we technically shouldn't allow overflow, 
-                    // but if it happens due to ledger drift, we capture it as gross.
-                    // Penalty is only for Capital.
-                    penaltyUSD = 0;
-                    finalPayoutUSD = withdrawAmountUSD;
-                    penaltyApplied = false;
-                }
-            }
-
-            // 5. Mark transaction as Pending Release
-            // Total deduction is ALREADY processed during user submission to lock the funds.
-            // Admin only confirms the metadata and changes status.
-            // We maintain ONE single transaction for the full requested amount (Gross)
-            // But we add penalty/payout details to the metadata for the admin/user to see.
-            const { error: txUpdateError } = await supabase
-                .from('transactions')
-                .update({ 
-                    status: 'Pending Release',
-                    amount: -Math.abs(Number(withdrawAmountUSD)), // Keep Gross amount in USD
-                    metadata: {
-                        ...tx.metadata,
-                        description: "Withdrawal",
-                        penalty_applied: penaltyApplied,
-                        penalty_amount: penaltyUSD * (forexRate - forexSpread), // RM value for audit
-                        penalty_amount_usd: penaltyUSD,
-                        final_payout_usd: finalPayoutUSD,
-                        final_payout_rm: finalPayoutUSD * (forexRate - forexSpread), // RM value for payment
-                        original_request_amount_usd: withdrawAmountUSD,
-                        original_request_amount_rm: withdrawAmountUSD * (forexRate - forexSpread),
-                        approved_at: new Date().toISOString(),
-                        bank_name: profile.bank_name || profile.kyc_data?.bank_name || tx.metadata?.bank_name,
-                        account_number: profile.account_number || profile.kyc_data?.account_number || tx.metadata?.account_number,
-                        bank_account_holder: profile.bank_account_holder || profile.kyc_data?.bank_account_holder || tx.metadata?.bank_account_holder
-                    }
-                })
-                .eq('id', tx.id);
-            
-            if (txUpdateError) throw txUpdateError;
-            
-            // No email here — user already received "Withdrawal Processing" at submission
-            // and will receive "Funds Released" at handleCompleteWithdrawal.
-            // Sending another email at admin-accept would be duplicate noise.
-
-            showToast("Withdrawal accepted. Awaiting final release.");
-            fetchData();
-        } catch (error: any) {
-            alert(error.message);
-        }
+        const confirmed = await confirmAction({
+            title: inLang("Approve this withdrawal?", "批准此笔提款？"),
+            rows: withdrawalRows(tx, inLang("Next: make the payment, then mark it as paid", "下一步：付款后标记为已付款")),
+            confirmLabel: inLang("Approve", "批准"),
+        });
+        return confirmed && runMoneyAction('admin_accept_withdrawal', { p_tx_id: tx.id },
+            inLang("Withdrawal approved. Awaiting payment.", "提款已批准，待付款。"));
     };
 
     const handleCompleteWithdrawal = async (tx: any) => {
-        try {
-            const { error: txError } = await supabase
-                .from('transactions')
-                .update({
-                    status: 'Completed',
-                    metadata: {
-                        ...tx.metadata,
-                        released_by_name: authUser?.user_metadata?.full_name || "Admin",
-                        released_by_id: authUser?.id,
-                        released_at: new Date().toISOString(),
-                        completed_at: new Date().toISOString()
-                    }
-                })
-                .eq('id', tx.id);
-
-            if (txError) throw txError;
-
-            // Send Email for Withdrawal Completed (funds released)
-            const userProfile = users.find(u => u.id === tx.user_id);
-            if (userProfile?.email) {
-                const amountUSD = Number(tx.original_currency_amount ?? (Math.abs(Number(tx.amount || 0)) / forexRate));
-                const penaltyApplied = !!tx.metadata?.penalty_applied;
-                const penaltyUSD = Number(tx.metadata?.original_usd_penalty)
-                    || Number(tx.metadata?.penalty_amount_usd)
-                    || (tx.metadata?.penalty_amount ? Number(tx.metadata.penalty_amount) / forexRate : 0);
-                const netUSD = Number(tx.metadata?.original_usd_payout)
-                    || Number(tx.metadata?.final_payout_usd)
-                    || Math.max(0, amountUSD - penaltyUSD);
-                const breakdown = penaltyApplied
-                    ? { grossAmount: amountUSD, penaltyAmount: penaltyUSD, netPayout: netUSD }
-                    : null;
-                sendWithdrawalCompletedEmailAction(
-                    userProfile.email,
-                    userProfile.full_name || userProfile.email,
-                    amountUSD.toString(),
-                    "USD",
-                    breakdown
-                ).catch(e => console.error("Email Error:", e));
-            }
-
-            // Also complete associated penalty if it exists
-            // Since it's a JSONB search, we use the specific condition
-            await supabase
-                .from('transactions')
-                .update({ 
-                    status: 'Completed',
-                    metadata: {
-                        ...tx.metadata, // Optional: could just be current time
-                        description: "Early Withdrawal Penalty (40%) - Collected",
-                        released_at: new Date().toISOString(),
-                        completed_at: new Date().toISOString()
-                    }
-                })
-                .eq('type', 'Withdrawal')
-                .eq('status', 'Pending Release')
-                .filter('metadata->>parent_withdrawal_id', 'eq', tx.id);
-            showToast("Withdrawal released and marked as completed.");
-            fetchData();
-        } catch (error: any) {
-            alert(error.message);
+        const confirmed = await confirmAction({
+            title: inLang("Mark this withdrawal as paid?", "标记此笔提款为已付款？"),
+            body: inLang("Make the payment first. This cannot be undone.", "请先完成付款。此操作无法撤销。"),
+            rows: withdrawalRows(tx, inLang("Completed. The client will be emailed.", "已完成，并以电邮通知客户")),
+            confirmLabel: inLang("Mark as Paid", "标记为已付款"),
+        });
+        if (!confirmed) return false;
+        const ok = await runMoneyAction('admin_release_withdrawal', { p_tx_id: tx.id },
+            inLang("Withdrawal marked as paid.", "提款已标记为已付款。"));
+        const user = clientOf(tx);
+        if (ok && user?.email) {
+            sendWithdrawalCompletedEmailAction(user.email, nameOf(user),
+                withdrawalBreakdown(tx, forexRate).grossUSD.toString(), "USD", emailBreakdown(tx)
+            ).catch(e => console.error("Email Error:", e));
         }
+        return ok;
     };
 
+    // The reason form shows the amount and where it goes, and is the confirmation.
     const handleRejectWithdrawal = async (tx: any, reason: string) => {
-        try {
-            // 1. Calculate Refund (Withdrawal amount is recorded as negative)
-            const refundUSD = Math.abs(Number(tx.amount || 0));
-            
-            // 2. Increment Profit (Returning liquidity to the most flexible bucket)
-            const { data: profile } = await supabase.from('profiles').select('profit').eq('id', tx.user_id).single();
-            const currentProfitUSD = Number(profile?.profit || 0);
-            
-            const { error: profileError } = await supabase
-                .from('profiles')
-                .update({ profit: currentProfitUSD + refundUSD })
-                .eq('id', tx.user_id);
-            if (profileError) throw profileError;
-
-            // 3. Mark transaction as Rejected
-            const { error: txError } = await supabase
-                .from('transactions')
-                .update({
-                    status: 'Rejected',
-                    metadata: {
-                        ...tx.metadata,
-                        processed_by_name: authUser?.user_metadata?.full_name || "Admin",
-                        processed_by_id: authUser?.id,
-                        processed_by_email: authUser?.email,
-                        reason: reason,
-                        rejected_at: new Date().toISOString()
-                    }
-                })
-                .eq('id', tx.id);
-            if (txError) throw txError;
-
-            // Send Email for Withdrawal Rejected
-            const userProfile = users.find(u => u.id === tx.user_id);
-            if (userProfile?.email) {
-                const penaltyApplied = !!tx.metadata?.penalty_applied;
-                const penaltyUSD = Number(tx.metadata?.original_usd_penalty)
-                    || Number(tx.metadata?.penalty_amount_usd)
-                    || (tx.metadata?.penalty_amount ? Number(tx.metadata.penalty_amount) / forexRate : 0);
-                const netUSD = Number(tx.metadata?.original_usd_payout)
-                    || Number(tx.metadata?.final_payout_usd)
-                    || Math.max(0, refundUSD - penaltyUSD);
-                const breakdown = penaltyApplied
-                    ? { grossAmount: refundUSD, penaltyAmount: penaltyUSD, netPayout: netUSD }
-                    : null;
-                sendWithdrawalRejectedEmailAction(
-                    userProfile.email,
-                    userProfile.full_name || userProfile.email,
-                    refundUSD.toString(),
-                    "USD",
-                    reason,
-                    breakdown
-                ).catch(e => console.error("Email Error:", e));
-            }
-
-            showToast("Withdrawal rejected and funds refunded to user dividend wallet.");
-            fetchData();
-        } catch (error: any) {
-            alert(error.message);
+        const toCapital = tx.metadata?.withdrawal_source === 'Capital';
+        const { grossUSD } = withdrawalBreakdown(tx, forexRate);
+        const ok = await runMoneyAction('admin_reject_withdrawal', { p_tx_id: tx.id, p_reason: reason },
+            toCapital
+                ? inLang("Withdrawal rejected. The amount was returned to principal.", "提款已拒绝，资金已退回本金。")
+                : inLang("Withdrawal rejected. The amount was returned to dividends.", "提款已拒绝，资金已退回股息。"));
+        const user = clientOf(tx);
+        if (ok && user?.email) {
+            sendWithdrawalRejectedEmailAction(user.email, nameOf(user), grossUSD.toString(), "USD", reason, emailBreakdown(tx))
+                .catch(e => console.error("Email Error:", e));
         }
+        return ok;
     };
 
     const handleAdjustBalance = async (user: any, amountUSD: number, type: "balance" | "profit", reason: string) => {
-        try {
-            const isDividendOrBonus = type === 'profit' || reason?.toLowerCase().includes('dividend') || reason?.toLowerCase().includes('bonus');
-            const targetField = isDividendOrBonus ? 'profit' : 'balance';
+        const current = Number((type === "profit" ? user.profit_usd : user.balance_usd) || 0);
+        const bucket = type === "profit" ? inLang("Dividends", "股息") : inLang("Principal", "本金");
+        const l = labels();
+        const confirmed = await confirmAction({
+            title: inLang("Adjust this balance?", "调整此结余？"),
+            body: type === "balance" && amountUSD > 0
+                ? inLang("Added principal counts as a new deposit and restarts the lock-in period.", "新增本金视为新存款，锁定期将重新计算。")
+                : undefined,
+            rows: [
+                [l.client, nameOf(user)],
+                [l.amount, `${amountUSD < 0 ? "-" : "+"}${usd(Math.abs(amountUSD))}`],
+                [l.result, `${bucket}: ${usd(current)} → ${usd(current + amountUSD)}`],
+            ],
+            danger: amountUSD < 0,
+        });
+        if (!confirmed) return false;
+        const ok = await runMoneyAction('admin_adjust_balance',
+            { p_user_id: user.id, p_amount: amountUSD, p_kind: type, p_reason: reason },
+            inLang("Balance adjusted.", "结余已调整。"));
+        if (ok && type === "profit" && amountUSD > 0) {
+            sendDividendEmailAction(user.email, nameOf(user), amountUSD.toString(), "USD")
+                .catch(e => console.error("Email Error:", e));
+        }
+        return ok;
+    };
 
-            const amountAdjustment = isDividendOrBonus ? amountUSD : (amountUSD * forexRate);
-            const newBalanceForField = Number(user[targetField] || 0) + amountAdjustment;
-            const updatePayload: any = { [targetField]: newBalanceForField };
-
-            if (targetField === 'balance') {
-                const currentBalanceUSD = user.balance_usd || (Number(user.balance || 0) / forexRate);
-                let newBalanceUSD = currentBalanceUSD + amountUSD;
-                
-                // Final safety guard: If RM balance is 0, USD balance MUST be 0
-                if (Math.abs(newBalanceForField) < 0.01) {
-                    newBalanceUSD = 0;
-                }
-                
-                updatePayload.balance_usd = newBalanceUSD;
-            }
-
-            const { error: profileError } = await supabase
-                .from('profiles')
-                .update(updatePayload)
-                .eq('id', user.id);
-            if (profileError) throw profileError;
-
-            const txType = isDividendOrBonus ? (reason?.toLowerCase().includes('bonus') ? 'Bonus' : 'Dividend') : (amountUSD >= 0 ? 'Deposit' : 'Withdrawal');
-            const { error: txError } = await supabase
-                .from('transactions')
-                .insert({
-                    user_id: user.id,
-                    type: txType,
-                    amount: amountUSD, // Records USD value as main amount
-                    status: 'Approved',
-                    original_currency: 'USD',
-                    original_currency_amount: amountUSD,
-                    ref_id: `${txType.substring(0, 3).toUpperCase()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-                    metadata: { 
-                        is_adjustment: true,
-                        reason: reason,
-                        adjustment_category: isDividendOrBonus ? (reason?.toLowerCase().includes('bonus') ? 'Bonus' : 'Dividend') : 'Capital',
-                        adjustment_type: amountUSD >= 0 ? 'Increase' : 'Decrease',
-                        original_usd_amount: amountUSD,
-                        forex_rate: forexRate,
-                        description: reason || `${txType} ${amountUSD >= 0 ? 'Increase' : 'Decrease'} Adjustment`,
-                        processed_by_name: authUser?.user_metadata?.full_name || "Admin",
-                        processed_by_id: authUser?.id,
-                        processed_by_email: authUser?.email
-                    }
-                });
-            if (txError) throw txError;
-
-            // Send Email for Dividend
-            if (isDividendOrBonus) {
-                sendDividendEmailAction(user.email, user.full_name || user.email, amountUSD.toString(), "USD").catch(e => console.error("Email Error:", e));
-            }
-
-            showToast(`Successfully adjusted ${targetField} by $${amountUSD.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
+    const alreadyReviewed = () => {
+        notify(inLang("This application has already been reviewed.", "此申请已审核。"));
+        fetchData(true);
+        return true;
+    };
+    const logKyc = async (entry: Record<string, unknown>) => {
+        const { error } = await supabase.from('verification_logs').insert(entry);
+        if (error) {
+            console.error("KYC log:", error);
+            notify(inLang("The decision was saved, but not recorded in the audit log.", "审核结果已保存，但未能记入操作记录。"));
         }
     };
 
     const handleApproveKyc = async (userId: string) => {
         try {
-            const { error: updateError } = await supabase
+            const { data: reviewed, error: updateError } = await supabase
                 .from('profiles')
                 .update({ 
                     kyc_status: 'Verified', 
                     is_verified: true,
                     verified_at: new Date().toISOString()
                 })
-                .eq('id', userId);
+                .eq('id', userId).eq('kyc_status', 'Pending')
+                .select('id');
 
             if (updateError) throw updateError;
+            if (!reviewed.length) return alreadyReviewed();
 
             const user = users.find(u => u.id === userId);
-            await supabase
-                .from('verification_logs')
-                .insert({
+            await logKyc({
                     user_id: userId,
                     user_email: user?.email,
                     admin_id: authUser?.id,
@@ -798,30 +423,32 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 ).catch(e => console.error("Email Error:", e));
             }
 
-            showToast(`User successfully verified.`);
-            fetchData();
+            showToast(inLang("Client verified.", "客户身份已验证。"));
+            fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
+            return false;
         }
     };
 
     const handleRejectKyc = async (userId: string, reason: string) => {
         try {
-            const { error: updateError } = await supabase
+            const { data: reviewed, error: updateError } = await supabase
                 .from('profiles')
                 .update({ 
                     kyc_status: 'Rejected', 
                     is_verified: false,
                     rejection_reason: reason
                 })
-                .eq('id', userId);
+                .eq('id', userId).eq('kyc_status', 'Pending')
+                .select('id');
 
             if (updateError) throw updateError;
+            if (!reviewed.length) return alreadyReviewed();
 
             const user = users.find(u => u.id === userId);
-            await supabase
-                .from('verification_logs')
-                .insert({
+            await logKyc({
                     user_id: userId,
                     user_email: user?.email,
                     admin_id: authUser?.id,
@@ -839,10 +466,12 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 ).catch(e => console.error("Email Error:", e));
             }
 
-            showToast(`User successfully rejected.`);
-            fetchData();
+            showToast(inLang("Application rejected.", "申请已拒绝。"));
+            fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
+            return false;
         }
     };
 
@@ -853,158 +482,102 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 .update({
                     portfolio_platform_name: data.platform,
                     portfolio_account_id: data.account_id,
-                    portfolio_account_password: data.password,
                     internal_remarks: data.remarks
                 })
                 .eq('id', userId);
             
             if (error) throw error;
-            showToast("Portfolio details updated successfully.");
-            fetchData();
+            if (data.password) {
+                const { error: passwordError } = await supabase.rpc('admin_set_portfolio_password', { p_user_id: userId, p_password: data.password });
+                if (passwordError) throw passwordError;
+            }
+            showToast(inLang("Fund allocation saved.", "资金分配已保存。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
+            return false;
         }
     };
 
     const handleResetUserPassword = async (email: string) => {
         try {
             const { error } = await supabase.auth.resetPasswordForEmail(email, {
-                redirectTo: `${window.location.host === 'localhost:3000' ? 'http://localhost:3000' : 'https://' + window.location.host}/reset-password`,
+                redirectTo: `${window.location.origin}/reset-password`,
             });
             if (error) throw error;
-            showToast("Password reset email sent.");
+            showToast(inLang("Password reset email sent.", "重置密码电邮已发送。"));
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
-    const handleUpdateForexRate = async (newRate: number) => {
-        try {
-            const { data: currentSettings } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'usd_to_myr_rate')
-                .single();
-            const oldRate = Number(currentSettings?.value || 4.0);
-
-            // 1. Update Platform Settings
-            const { error: settingsError } = await supabase
-                .from('platform_settings')
-                .upsert({ key: 'usd_to_myr_rate', value: String(newRate) }, { onConflict: 'key' });
-            if (settingsError) throw settingsError;
-
-            // 2. Log History
-            const { error: historyError } = await supabase
-                .from('forex_history')
-                .insert({
-                    old_rate: oldRate,
-                    new_rate: newRate,
-                    changed_by: authUser?.id
-                });
-            if (historyError) throw historyError;
-
-            showToast(`Global rate updated to 1 USD = RM ${newRate.toFixed(4)}`);
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
-        }
+    const handleUpdateExchangeRate = async (rate: number, spread: number) => {
+        const change = (from: number, to: number) => from === to ? to.toFixed(4) : `${from.toFixed(4)} → ${to.toFixed(4)}`;
+        const move = Math.abs(rate - forexRate) / forexRate * 100;
+        const confirmed = await confirmAction({
+            title: inLang("Change the exchange rate?", "更改汇率？"),
+            body: move >= 5
+                ? inLang(`The rate moves by ${move.toFixed(1)}%. Please check that it is typed correctly. Clients see it at once.`, `汇率变动 ${move.toFixed(1)}%，请确认输入无误。客户会立即看到新汇率。`)
+                : inLang("Clients see the new rates at once.", "客户会立即看到新汇率。"),
+            danger: move >= 5,
+            rows: [
+                [inLang("Rate", "汇率"), change(forexRate, rate)],
+                [inLang("Spread", "点差"), change(forexSpread, spread)],
+                [inLang("Deposit rate", "存款汇率"), change(forexRate + forexSpread, rate + spread)],
+                [inLang("Withdrawal rate", "提款汇率"), change(forexRate - forexSpread, rate - spread)],
+            ],
+            confirmLabel: inLang("Change rate", "更改汇率"),
+        });
+        if (!confirmed) return false;
+        return runMoneyAction('admin_set_exchange_rate', { p_rate: rate, p_spread: spread }, inLang("Exchange rate changed.", "汇率已更改。"));
     };
 
-    const handleUpdateForexSpread = async (newSpread: number) => {
-        try {
-            // 1. Update Platform Settings
-            const { error: settingsError } = await supabase
-                .from('platform_settings')
-                .upsert({ key: 'forex_spread_rm', value: String(newSpread) }, { onConflict: 'key' });
-            if (settingsError) throw settingsError;
-
-            showToast(`Platform spread updated to RM ${newSpread.toFixed(3)}`);
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
-        }
-    };
-
-    const handleSetAdminRole = async (userId: string, makeAdmin: boolean) => {
-        try {
-            const role = makeAdmin ? 'admin' : 'User';
-            const res = await fetch("/api/admin/users/role", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    userId,
-                    role,
-                    adminId: authUser?.id,
-                    adminName: authUser?.user_metadata?.full_name
-                })
-            });
-
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Failed to update role");
-            
-            showToast(makeAdmin ? 'User promoted to Admin.' : 'Admin role removed.');
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
-        }
-    };
-
-    const handleUpdatePassword = async (password: string) => {
-        try {
-            const { error } = await supabase.auth.updateUser({ password });
-            if (error) throw error;
-            showToast("Password updated successfully.");
-        } catch (err: any) {
-            alert(err.message);
-        }
+    const callAdminApi = async (path: string, body: Record<string, unknown>, success: string) => {
+        const { data: { session } } = await supabase.auth.getSession();
+        const res = await fetch(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token ?? ""}` },
+            body: JSON.stringify(body),
+        }).catch(() => null);
+        const data = await res?.json().catch(() => null);
+        if (res?.ok) showToast(success);
+        else notify(data?.error || inLang("The request failed. Please try again.", "请求失败，请重试。"));
+        fetchData(true);
+        return !!res?.ok;
     };
 
     const handleDeleteUser = async (userId: string) => {
-        try {
-            if (!confirm("Are you sure you want to permanently delete this user? This action cannot be undone.")) return;
-            
-            const res = await fetch("/api/admin/users/delete", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    userId,
-                    adminId: authUser?.id,
-                    adminName: authUser?.user_metadata?.full_name
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Failed to delete user");
-            
-            showToast("User permanently deleted.");
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
-        }
+        const user = users.find((u) => u.id === userId);
+        const l = labels();
+        const confirmed = await confirmAction({
+            title: inLang("Archive this client?", "归档此客户？"),
+            rows: [
+                [l.client, nameOf(user)],
+                [inLang("Current balance", "目前结余"), usd(Number(user?.total_assets_usd || 0))],
+                [l.result, inLang("The client cannot log in. All records are kept.", "客户无法登入，所有记录均保留")],
+            ],
+            confirmLabel: inLang("Archive", "归档"),
+            danger: true,
+        });
+        return confirmed && callAdminApi("/api/admin/users/delete", { userId },
+            inLang("Client archived. All records are kept.", "客户已归档，所有记录均已保留。"));
     };
 
     const handleToggleUserStatus = async (userId: string, isDeactivated: boolean) => {
-        try {
-            const actionText = isDeactivated ? "deactivate" : "reactivate";
-            if (!confirm(`Are you sure you want to ${actionText} this user?`)) return;
-
-            const res = await fetch("/api/admin/users/status", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    userId,
-                    isDeactivated,
-                    adminId: authUser?.id,
-                    adminName: authUser?.user_metadata?.full_name
-                })
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || `Failed to ${actionText} user`);
-            
-            showToast(`User ${isDeactivated ? "deactivated" : "reactivated"} successfully.`);
-            fetchData();
-        } catch (err: any) {
-            alert(err.message);
-        }
+        const l = labels();
+        const confirmed = await confirmAction({
+            title: isDeactivated ? inLang("Suspend this client?", "暂停此客户？") : inLang("Reactivate this client?", "重新启用此客户？"),
+            rows: [
+                [l.client, nameOf(users.find((u) => u.id === userId))],
+                [l.result, isDeactivated
+                    ? inLang("The client cannot log in. KYC status stays the same.", "客户无法登入，KYC 状态不变")
+                    : inLang("The client can log in again. KYC status stays the same.", "客户可重新登入，KYC 状态不变")],
+            ],
+            danger: isDeactivated,
+        });
+        return confirmed && callAdminApi("/api/admin/users/status", { userId, isDeactivated },
+            isDeactivated ? inLang("Client suspended.", "客户已暂停。") : inLang("Client reactivated.", "客户已重新启用。"));
     };
 
     const getUserWithdrawalMethods = async (userId: string) => {
@@ -1026,6 +599,8 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     // ── Fund Account CRUD ────────────────────────────────────────────
     const handleCreateFundAccount = async (data: any) => {
         try {
+            if (!data.account_name?.trim() || !data.account_code?.trim()) throw new Error(inLang('Enter a fund name and code.', '请填写基金名称和代码。'));
+            if (Number(data.initial_capital || 0) < 0 || Number(data.current_capital || 0) < 0) throw new Error(inLang('The fund value cannot be below zero.', '基金总值不能小于零。'));
             const { error } = await supabase.from('fund_accounts').insert({
                 account_name: data.account_name,
                 account_code: data.account_code,
@@ -1034,19 +609,22 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 initial_capital: Number(data.initial_capital || 0),
                 current_capital: Number(data.initial_capital || 0),
                 fund_start_date: data.fund_start_date || null,
-                base_currency: data.base_currency || 'USD',
+                base_currency: 'USD',
                 is_active: true
             });
             if (error) throw error;
-            showToast('Fund account created successfully.');
-            fetchData();
+            showToast(inLang("Fund added.", "基金已新增。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
     const handleUpdateFundAccount = async (id: string, data: any) => {
         try {
+            if (!data.account_name?.trim() || !data.account_code?.trim()) throw new Error(inLang('Enter a fund name and code.', '请填写基金名称和代码。'));
+            if (Number(data.initial_capital || 0) < 0 || Number(data.current_capital || 0) < 0) throw new Error(inLang('The fund value cannot be below zero.', '基金总值不能小于零。'));
             const { error } = await supabase.from('fund_accounts').update({
                 account_name: data.account_name,
                 account_code: data.account_code,
@@ -1054,19 +632,20 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 description: data.description || null,
                 current_capital: Number(data.current_capital),
                 fund_start_date: data.fund_start_date || null,
-                base_currency: data.base_currency || 'USD',
                 is_active: data.is_active
             }).eq('id', id);
             if (error) throw error;
-            showToast('Fund account updated successfully.');
-            fetchData();
+            showToast(inLang("Fund saved.", "基金已保存。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
     const handleAssignUserToFundAccount = async (fundAccountId: string, userId: string, allocatedAmountUsd: number) => {
         try {
+            if (!(allocatedAmountUsd >= 0)) throw new Error(inLang('The amount cannot be below zero.', '金额不能小于零。'));
             const { error } = await supabase.from('fund_account_members').upsert({
                 fund_account_id: fundAccountId,
                 user_id: userId,
@@ -1086,16 +665,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 ).catch(e => console.error('Email Error:', e));
             }
 
-            showToast('User assigned to fund account.');
-            fetchData();
+            showToast(inLang("Client added to the fund.", "客户已加入基金。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
     const handleRemoveUserFromFundAccount = async (memberId: string) => {
         try {
-            if (!confirm('Remove this user from the fund account?')) return;
+            if (!(await confirmAction({ title: inLang("Remove this client from the fund?", "将此客户移出该基金？"), danger: true }))) return;
 
             // Capture user/fund context BEFORE deletion so we can email
             const member = fundAccountMembers.find(m => m.id === memberId);
@@ -1113,10 +693,40 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 ).catch(e => console.error('Email Error:', e));
             }
 
-            showToast('User removed from fund account.');
-            fetchData();
+            showToast(inLang("Client removed from the fund.", "客户已移出基金。"));
+            await fetchData(true);
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
+        }
+    };
+
+    /** A fund is worth what its newest snapshot says, whichever snapshot was just changed. */
+    const syncFundCapital = async (fundAccountId: string) => {
+        const { data, error } = await supabase
+            .from('fund_account_performance')
+            .select('closing_capital')
+            .eq('fund_account_id', fundAccountId)
+            .not('is_deleted', 'is', true)
+            .order('snapshot_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(1);
+        if (error) throw error;
+        // The last result was deleted: back to the starting value.
+        const value = data.length ? data[0].closing_capital : fundAccounts.find((f) => f.id === fundAccountId)?.initial_capital;
+        if (value == null) return;
+        const { error: updateError } = await supabase
+            .from('fund_accounts').update({ current_capital: value }).eq('id', fundAccountId);
+        if (updateError) throw updateError;
+    };
+
+    const checkResult = (data: any, fundAccountId: string, ownId?: string) => {
+        if (!data.snapshot_date) throw new Error(inLang("Enter a date.", "请填写日期。"));
+        if (data.snapshot_date > localToday()) throw new Error(inLang("The date cannot be in the future.", "日期不能是未来日期。"));
+        if (!(Number(data.opening_capital) > 0)) throw new Error(inLang("The opening value must be above zero.", "期初总值必须大于零。"));
+        if (!(Number(data.closing_capital) > 0)) throw new Error(inLang("The closing value must be above zero.", "期末总值必须大于零。"));
+        if (fundAccountPerformance.some(p => p.id !== ownId && p.fund_account_id === fundAccountId && !p.is_deleted
+            && p.snapshot_date === data.snapshot_date && p.snapshot_type === data.snapshot_type)) {
+            throw new Error(inLang("A result is already saved for this date. Edit that result, or choose another date.", "此日期已有表现记录，请编辑该记录或选择其他日期。"));
         }
     };
 
@@ -1125,20 +735,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             const openingCapital = Number(data.opening_capital || 0);
             const closingCapital = Number(data.closing_capital || 0);
 
-            // Validation
-            if (!data.snapshot_date) throw new Error('Snapshot date is required.');
-            if (openingCapital <= 0) throw new Error('Opening capital must be greater than 0.');
-            if (closingCapital <= 0) throw new Error('Closing capital must be greater than 0.');
-            if (new Date(data.snapshot_date) > new Date()) throw new Error('Snapshot date cannot be in the future.');
-
-            // Duplicate check
-            const duplicate = fundAccountPerformance.find(
-                p => p.fund_account_id === fundAccountId
-                    && p.snapshot_date === data.snapshot_date
-                    && p.snapshot_type === data.snapshot_type
-                    && !p.is_deleted
-            );
-            if (duplicate) throw new Error(`A ${data.snapshot_type} snapshot already exists for ${data.snapshot_date}. Edit the existing entry or choose a different date.`);
+            checkResult(data, fundAccountId);
 
             const gainLossAmount = closingCapital - openingCapital;
             const gainLossPercent = openingCapital !== 0 ? (gainLossAmount / openingCapital) * 100 : 0;
@@ -1157,13 +754,13 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             });
             if (error) throw error;
 
-            // Also update the fund account's current_capital
-            await supabase.from('fund_accounts').update({ current_capital: closingCapital }).eq('id', fundAccountId);
+            await syncFundCapital(fundAccountId);
 
-            showToast('Performance snapshot added.');
-            fetchData();
+            showToast(inLang("Result added.", "表现记录已新增。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
@@ -1172,8 +769,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             const openingCapital = Number(data.opening_capital || 0);
             const closingCapital = Number(data.closing_capital || 0);
 
-            if (openingCapital <= 0) throw new Error('Opening capital must be greater than 0.');
-            if (closingCapital <= 0) throw new Error('Closing capital must be greater than 0.');
+            checkResult(data, fundAccountId, snapshotId);
 
             const gainLossAmount = closingCapital - openingCapital;
             const gainLossPercent = openingCapital !== 0 ? (gainLossAmount / openingCapital) * 100 : 0;
@@ -1199,58 +795,56 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             }).eq('id', snapshotId);
             if (error) throw error;
 
-            // Update fund account current_capital to latest closing capital
-            await supabase.from('fund_accounts').update({ current_capital: closingCapital }).eq('id', fundAccountId);
+            await syncFundCapital(fundAccountId);
 
-            showToast('Snapshot updated.');
-            fetchData();
+            showToast(inLang("Result saved.", "表现记录已保存。"));
+            await fetchData(true);
+            return true;
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
     const handleDeletePerformanceSnapshot = async (snapshotId: string) => {
         try {
-            if (!confirm('Delete this performance snapshot? The record will be preserved in the audit trail.')) return;
+            if (!(await confirmAction({ title: inLang("Delete this result?", "删除此表现记录？"), body: inLang("Clients will no longer see it. This cannot be undone here.", "客户将不再看到此记录。删除后无法在此恢复。"), danger: true }))) return;
             const { error } = await supabase.from('fund_account_performance').update({
                 is_deleted: true,
                 deleted_by: authUser?.user_metadata?.full_name || authUser?.email || 'Admin',
                 deleted_at: new Date().toISOString(),
             }).eq('id', snapshotId);
             if (error) throw error;
-            showToast('Snapshot removed from view.');
-            fetchData();
+            const snapshot = fundAccountPerformance.find(p => p.id === snapshotId);
+            if (snapshot) await syncFundCapital(snapshot.fund_account_id);
+            showToast(inLang("Result deleted.", "表现记录已删除。"));
+            await fetchData(true);
         } catch (err: any) {
-            alert(err.message);
+            notify(err.message);
         }
     };
 
     useEffect(() => {
         fetchData();
 
+        // One action can change many rows; refresh once they settle.
+        let timer: ReturnType<typeof setTimeout>;
+        const refreshSoon = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => fetchData(true), 500);
+        };
         const channel = supabase
             .channel('admin-realtime-sync')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, (payload) => {
-                console.log("[ADMIN REALTIME] Transactions update:", payload.eventType);
-                fetchData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
-                console.log("[ADMIN REALTIME] Profiles update:", payload.eventType);
-                fetchData(true);
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'platform_settings' }, (payload) => {
-                console.log("[ADMIN REALTIME] Settings update:", payload.eventType);
-                fetchData(true);
-            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, refreshSoon)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, refreshSoon)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'platform_settings' }, refreshSoon)
             .subscribe((status) => {
-                if (status === 'SUBSCRIBED') {
-                    console.log("[ADMIN REALTIME] Subscription active.");
-                } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
                     console.error("[ADMIN REALTIME] Subscription failed/timed out. Status:", status);
                 }
             });
 
         return () => {
+            clearTimeout(timer);
             supabase.removeChannel(channel);
         };
     }, [fetchData]);
@@ -1259,9 +853,9 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         <AdminContext.Provider value={{ 
             users, 
             kycQueue, 
+            kycDrafts,
             deposits, 
             withdrawals, 
-            salesData, 
             platformStats, 
             forexHistory, 
             verificationLogs, 
@@ -1284,10 +878,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             handleRejectKyc,
             handleUpdatePortfolio,
             handleResetUserPassword,
-            handleUpdateForexRate,
-            handleUpdateForexSpread,
-            handleUpdatePassword,
-            handleSetAdminRole,
+            handleUpdateExchangeRate,
             handleDeleteUser,
             handleToggleUserStatus,
             getUserWithdrawalMethods,
@@ -1300,13 +891,6 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
             handleDeletePerformanceSnapshot
         }}>
             {children}
-            
-            {/* Action Toast UI */}
-            {toast.visible && (
-                <div className="fixed bottom-6 right-6 z-[1000] bg-gv-gold text-black font-black py-4 px-8 rounded-2xl shadow-2xl animate-in fade-in slide-in-from-bottom-5 uppercase tracking-widest text-[10px]">
-                    {toast.message}
-                </div>
-            )}
         </AdminContext.Provider>
     );
 }

@@ -159,7 +159,7 @@ export async function POST(req: Request) {
         const version = typeof body?.agreementVersion === "string" ? body.agreementVersion.trim() : "";
 
         if (!signedName) {
-            return NextResponse.json({ error: "Signature name is required." }, { status: 400 });
+            return NextResponse.json({ error: "Please type your full name." }, { status: 400 });
         }
         if (version !== CURRENT_DEPOSIT_AGREEMENT_VERSION) {
             return NextResponse.json(
@@ -177,14 +177,14 @@ export async function POST(req: Request) {
 
         if (profileErr || !profile?.full_name) {
             return NextResponse.json(
-                { error: "Profile not found or missing full name. Please contact support." },
+                { error: "We could not find your name on file. Please contact us." },
                 { status: 400 }
             );
         }
 
         if (normalizeName(signedName) !== normalizeName(profile.full_name)) {
             return NextResponse.json(
-                { error: "Signature does not match the legal name on your account." },
+                { error: "This name does not match the name on your account." },
                 { status: 400 }
             );
         }
@@ -212,7 +212,7 @@ export async function POST(req: Request) {
                 return NextResponse.json({ success: true, alreadySigned: true });
             }
             console.error("[sign-deposit] insert error:", insertErr);
-            return NextResponse.json({ error: "Failed to record signature." }, { status: 500 });
+            return NextResponse.json({ error: "Your signature was not saved. Please try again." }, { status: 500 });
         }
 
         // Generate + upload signature certificate PDF. Best-effort: a failure

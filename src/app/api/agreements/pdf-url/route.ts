@@ -79,7 +79,8 @@ export async function GET(req: Request) {
                 .order("signed_at", { ascending: false })
                 .limit(1)
                 .maybeSingle();
-            if (rowErr || !row?.signature_certificate_path) {
+            // Only ever a file in the caller's own folder.
+            if (rowErr || !row?.signature_certificate_path?.startsWith(`${userId}/`)) {
                 return NextResponse.json(
                     { error: "No signature certificate found." },
                     { status: 404 }

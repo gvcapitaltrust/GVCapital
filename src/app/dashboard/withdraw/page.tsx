@@ -2,10 +2,10 @@ import { Metadata } from "next";
 import WithdrawClient from "./WithdrawClient";
 
 export const metadata: Metadata = {
-    title: "Asset Withdrawal",
+    title: "Withdrawal",
 };
 
-export default function WithdrawPage({ searchParams }: { searchParams: { lang?: string } }) {
-    const lang = (searchParams.lang === "zh" ? "zh" : "en") as "en" | "zh";
+export default async function WithdrawPage({ searchParams }: { searchParams: Promise<{ lang?: string }> }) {
+    const lang = (await searchParams).lang === "zh" ? "zh" : "en";
     return <WithdrawClient lang={lang} />;
 }

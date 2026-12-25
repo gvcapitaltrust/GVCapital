@@ -23,15 +23,15 @@ export default function TierMedal({ tierId, className = "", size = "md" }: TierM
       case "vvip":
         return <Trophy className={`${sizeMap[size]} text-cyan-400 drop-shadow-[0_0_15px_rgba(34,211,238,0.6)]`} />;
       case "platinum":
-        return <Star className={`${sizeMap[size]} text-zinc-200 drop-shadow-[0_0_10px_rgba(228,228,231,0.5)]`} />;
+        return <Star className={`${sizeMap[size]} text-zinc-600 drop-shadow-[0_0_10px_rgba(228,228,231,0.5)]`} />;
       case "gold":
-        return <Star className={`${sizeMap[size]} text-gv-gold drop-shadow-[0_0_10px_rgba(212,175,55,0.5)]`} />;
+        return <Star className={`${sizeMap[size]} text-white drop-shadow-[0_0_10px_rgba(127,100,10,0.5)]`} />;
       case "silver":
-        return <Medal className={`${sizeMap[size]} text-slate-300 drop-shadow-[0_0_10px_rgba(148,163,184,0.3)]`} />;
+        return <Medal className={`${sizeMap[size]} text-slate-600 drop-shadow-[0_0_10px_rgba(148,163,184,0.3)]`} />;
       case "none":
-        return <X className={`${sizeMap[size]} text-gray-500`} />;
+        return <X className={`${sizeMap[size]} text-gray-600`} />;
       default:
-        return <Shield className={`${sizeMap[size]} text-gray-400`} />;
+        return <Shield className={`${sizeMap[size]} text-gray-600`} />;
     }
   };
 
@@ -42,7 +42,7 @@ export default function TierMedal({ tierId, className = "", size = "md" }: TierM
       case "platinum":
         return "bg-gradient-to-br from-zinc-100 via-zinc-400 to-zinc-700";
       case "gold":
-        return "bg-gradient-to-br from-gv-gold via-[#B8860B] to-[#45362E]";
+        return "bg-gradient-to-br from-gv-gold via-[#7F640A] to-[#45362E]";
       case "silver":
         return "bg-gradient-to-br from-slate-200 via-slate-400 to-slate-600";
       case "none":

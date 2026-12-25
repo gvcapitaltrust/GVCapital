@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import DepositsClient from "./DepositsClient";
 
 export const metadata: Metadata = {
-    title: "Deposit Management",
+    title: "Deposits",
 };
 
 export default async function AdminDepositsPage({

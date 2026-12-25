@@ -53,14 +53,14 @@ export async function requireAdmin(req: Request): Promise<AdminContext | AdminAu
 
     const { data: profile, error: profileErr } = await service
         .from("profiles")
-        .select("role, email, full_name")
+        .select("role, email, full_name, is_deactivated, archived_at")
         .eq("id", userId)
         .maybeSingle();
 
     if (profileErr || !profile) {
         return { status: 403, error: "Forbidden: profile not found." };
     }
-    if (profile.role !== "admin") {
+    if (profile.role !== "admin" || profile.is_deactivated || profile.archived_at) {
         return { status: 403, error: "Forbidden: admin role required." };
     }
 

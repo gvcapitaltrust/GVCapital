@@ -6,7 +6,7 @@ export interface Tier {
   minDividend: number;
   maxDividend: number;
   yearlyBonus?: number;
-  lockInDays: number;
+  lockInMonths: number;
   color: string;
   benefits: string[];
 }
@@ -19,7 +19,7 @@ export const TIERS: Tier[] = [
     maxAmount: 2999,
     minDividend: 0.03,
     maxDividend: 0.03,
-    lockInDays: 180,
+    lockInMonths: 6,
     color: "zinc",
     benefits: [],
   },
@@ -30,7 +30,7 @@ export const TIERS: Tier[] = [
     maxAmount: 4999,
     minDividend: 0.03,
     maxDividend: 0.05,
-    lockInDays: 180,
+    lockInMonths: 6,
     color: "slate",
     benefits: [],
   },
@@ -42,7 +42,7 @@ export const TIERS: Tier[] = [
     minDividend: 0.05,
     maxDividend: 0.05,
     yearlyBonus: 0.05,
-    lockInDays: 180,
+    lockInMonths: 6,
     color: "gv-gold",
     benefits: [],
   },
@@ -54,7 +54,7 @@ export const TIERS: Tier[] = [
     minDividend: 0.06,
     maxDividend: 0.06,
     yearlyBonus: 0.06,
-    lockInDays: 365,
+    lockInMonths: 12,
     color: "amber",
     benefits: [],
   },
@@ -64,12 +64,12 @@ export const getTierByAmount = (amountUSD: number): Tier => {
   if (amountUSD < 1) {
     return {
       id: "none",
-      name: "No Tier",
+      name: "No Plan",
       minAmount: 0,
       maxAmount: 0,
       minDividend: 0,
       maxDividend: 0,
-      lockInDays: 0,
+      lockInMonths: 0,
       color: "zinc",
       benefits: [],
     };
@@ -80,12 +80,21 @@ export const getTierByAmount = (amountUSD: number): Tier => {
   return matchingTiers[matchingTiers.length - 1];
 };
 
-export const calculateDividendRange = (amount: number, tier: Tier) => {
-  return {
-    min: amount * tier.minDividend,
-    max: amount * tier.maxDividend,
-  };
+export const LONG_LOCK_MONTHS = 12;
+
+/** Platinum clients may choose the long lock-in; every other plan has one fixed period. */
+export const lockMonthsFor = (amountUSD: number, long: boolean): number => {
+  const tier = getTierByAmount(amountUSD);
+  return tier.id === "platinum" && long ? LONG_LOCK_MONTHS : tier.lockInMonths || 6;
 };
+
+/** Platinum earns the yearly bonus only on the long lock-in. */
+export const yearlyBonusFor = (plan: Tier, lockMonths: number): number =>
+  plan.id === "platinum" && lockMonths < LONG_LOCK_MONTHS ? 0 : plan.yearlyBonus ?? 0;
+
+/** A plan set by staff wins over the one the balance gives. */
+export const planFor = (setByStaff: string | null | undefined, amountUSD: number): Tier =>
+  TIERS.find((t) => t.name === setByStaff) ?? getTierByAmount(amountUSD);
 
 export const formatUSD = (val: number) => {
   return new Intl.NumberFormat("en-US", {

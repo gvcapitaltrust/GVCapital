@@ -8,8 +8,6 @@ interface SettingsContextType {
     forexSpread: number;
     depositRate: number;
     withdrawalRate: number;
-    monthlyRate: number;
-    yearlyRate: number;
     maintenanceMode: boolean;
     loading: boolean;
     refresh: () => Promise<void>;
@@ -20,67 +18,23 @@ const SettingsContext = createContext<SettingsContextType | undefined>(undefined
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const [forexRate, setForexRate] = useState(4.0); // Safe Default
     const [forexSpread, setForexSpread] = useState(0.20); // Default 0.20
-    const [monthlyRate, setMonthlyRate] = useState(0.08); // 8% Default
-    const [yearlyRate, setYearlyRate] = useState(0.96); // 96% Default
     const [maintenanceMode, setMaintenanceMode] = useState(false);
     const [loading, setLoading] = useState(true);
 
     const fetchSettings = async () => {
         try {
-            // 1. Fetch Forex Rate
-            const { data: psRate, error: psError } = await supabase
+            const { data, error } = await supabase
                 .from('platform_settings')
-                .select('value')
-                .eq('key', 'usd_to_myr_rate')
-                .maybeSingle();
-            
-            if (psRate && !psError) {
-                const rateVal = parseFloat(psRate.value);
-                setForexRate(rateVal > 0 ? rateVal : 4.4);
-            }
+                .select('key, value')
+                .in('key', ['usd_to_myr_rate', 'forex_spread_rm', 'maintenance_mode']);
+            if (error) throw error;
 
-            // 1b. Fetch Forex Spread
-            const { data: psSpread, error: sError } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'forex_spread_rm')
-                .maybeSingle();
-            
-            if (psSpread && !sError) {
-                setForexSpread(parseFloat(psSpread.value) || 0.20);
-            }
-
-            // 2. Fetch Return Rates (if stored in platform_settings)
-            const { data: psMonthly, error: mError } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'monthly_return_rate')
-                .maybeSingle();
-            
-            if (psMonthly && !mError) {
-                setMonthlyRate(parseFloat(psMonthly.value) || 0.08);
-            }
-
-            const { data: psYearly, error: yError } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'yearly_return_rate')
-                .maybeSingle();
-            
-            if (psYearly && !yError) {
-                setYearlyRate(parseFloat(psYearly.value) || 0.96);
-            }
-
-            // 3. Fetch Maintenance Mode
-            const { data: psMaint, error: maintError } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'maintenance_mode')
-                .maybeSingle();
-            
-            if (psMaint && !maintError) {
-                setMaintenanceMode(psMaint.value === 'true');
-            }
+            const values = Object.fromEntries((data ?? []).map((row) => [row.key, row.value]));
+            const rate = parseFloat(values.usd_to_myr_rate);
+            const spread = parseFloat(values.forex_spread_rm);
+            if (rate > 0) setForexRate(rate);
+            if (spread >= 0) setForexSpread(spread); // zero is a valid spread
+            setMaintenanceMode(values.maintenance_mode === 'true');
         } catch (err) {
             console.error("[SETTINGS] Fetch failed:", err);
         } finally {
@@ -98,15 +52,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 event: '*', // Listen to All events (UPDATE, INSERT, DELETE)
                 schema: 'public', 
                 table: 'platform_settings' 
-            }, (payload: any) => {
-                console.log("[SETTINGS] Change detected:", payload.eventType, payload.new?.key || "");
+            }, () => {
                 // Always refresh to ensure state remains in sync with DB
                 fetchSettings();
             })
             .subscribe((status) => {
-                if (status === 'SUBSCRIBED') {
-                    console.log("[SETTINGS] Realtime subscription established.");
-                } else if (status === 'CHANNEL_ERROR') {
+                if (status === 'CHANNEL_ERROR') {
                     console.error("[SETTINGS] Realtime connection failed. Check if Realtime is enabled in Supabase.");
                 }
             });
@@ -120,7 +71,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const withdrawalRate = Math.max(0, forexRate - forexSpread);
 
     return (
-        <SettingsContext.Provider value={{ forexRate, forexSpread, depositRate, withdrawalRate, monthlyRate, yearlyRate, maintenanceMode, loading, refresh: fetchSettings }}>
+        <SettingsContext.Provider value={{ forexRate, forexSpread, depositRate, withdrawalRate, maintenanceMode, loading, refresh: fetchSettings }}>
             {children}
         </SettingsContext.Provider>
     );

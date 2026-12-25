@@ -1,98 +1,51 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Mail } from "lucide-react";
 
 export default function GlobalFooter() {
-    const searchParams = useSearchParams();
-    const lang = searchParams?.get("lang") === "zh" ? "zh" : "en";
-
-    const content = {
-        en: {
-            copyright: "© 2026 GV Capital Trust. All Rights Reserved.",
-            privacy: "Privacy Policy",
-            terms: "Terms of Service",
-            risk: "Risk Disclosure",
-            disclaimer: "GV Capital Trust is not a licensed bank. We operate as a private investment vehicle. Investing involves risk of loss. Please read our Disclosure before participating.",
-            location: ""
-        },
-        zh: {
-            copyright: "© 2026 GV Capital Trust. 版权所有。",
-            privacy: "隐私政策",
-            terms: "服务条款",
-            risk: "风险披露",
-            disclaimer: "GV 资本信托并非持牌银行。我们作为私人投资机构运营。投资涉及损失风险。参与前请阅读我们的披露声明。",
-            location: ""
-        }
-    };
-
-    const t = content[lang];
+    const zh = useSearchParams()?.get("lang") === "zh";
+    const lang = zh ? "zh" : "en";
+    // The client area has a button bar at the bottom on phones; stay clear of it.
+    const aboveBar = usePathname()?.startsWith("/dashboard");
+    const links = [
+        ["/privacy", zh ? "隐私政策" : "Privacy Policy"],
+        ["/terms", zh ? "服务条款" : "Terms of Service"],
+        ["/risk", zh ? "风险披露" : "Risk Disclosure"],
+    ];
 
     return (
-        <footer className="w-full bg-[#FAFAF8]/80 backdrop-blur-sm border-t border-gray-200 py-12 px-6 mt-auto">
-            <div className="mx-auto max-w-7xl">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-8 mb-8">
-                    <div className="space-y-4">
-                        <div className="flex items-center gap-2 grayscale opacity-50">
-                            <img
-                                src="/logo2.png"
-                                alt="GV Capital Trust Logo"
-                                className="h-[24px] w-auto object-contain "
-                            />
-                            <span className="text-sm font-bold tracking-tighter text-gray-900/50">GV CAPITAL TRUST</span>
-                        </div>
-                        <p className="text-[10px] text-gray-400 max-w-md leading-relaxed font-medium uppercase tracking-wider">
-                            {t.disclaimer}
-                        </p>
-                    </div>
-
-                    <div className="flex flex-col items-start md:items-end gap-4">
-                        <div className="flex flex-wrap gap-6 text-[10px] font-bold uppercase tracking-widest text-gray-400">
-                            <Link href={`/privacy?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.privacy}</Link>
-                            <Link href={`/terms?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.terms}</Link>
-                            <Link href={`/risk?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.risk}</Link>
-                        </div>
-                        {t.location && (
-                            <div className="flex items-center gap-2 text-gray-500">
-                                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                                </svg>
-                                <span className="text-[10px] font-black uppercase tracking-[0.2em]">{t.location}</span>
-                            </div>
-                        )}
-                        <p className="text-[8px] text-gray-400 max-w-xs text-left md:text-right leading-tight font-bold uppercase tracking-widest mt-2 border-t border-gray-200 pt-4">
-                            {lang === "en"
-                                ? "Personal Data Protection Act 2010 (PDPA) Compliance: By using this site, you consent to the collection and processing of your personal data."
-                                : "2010 年个人数据保护法 (PDPA) 合规性：使用本网站即表示您同意收集和处理您的个人数据。"}
-                        </p>
-                    </div>
-                </div>
-
-                <div className="pt-8 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4">
-                    <p className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">
-                        {t.copyright}
+        <footer className={`mt-auto w-full border-t border-gray-200 bg-[#FAFAF8] px-4 pt-3 text-xs text-gray-600 sm:px-6 lg:pb-6 ${aboveBar ? "pb-28" : "pb-5"}`}>
+            {/* Room on the right for the email button. */}
+            <div className="mx-auto max-w-7xl lg:pr-16">
+                <div className="flex flex-col justify-between gap-x-6 md:flex-row md:items-center">
+                    <p className="flex items-center gap-2 font-semibold text-gray-900">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/logo2.png" alt="" className="h-6 w-auto object-contain" />
+                        © {new Date().getFullYear()} GV Capital Trust
                     </p>
-                    <div className="flex items-center gap-2 text-gray-400 opacity-50">
-                        <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                        </svg>
-                        <span className="text-[9px] font-black uppercase tracking-[0.3em] font-mono">SSL 256-BIT ENCRYPTED</span>
-                    </div>
+                    <nav aria-label={zh ? "法律文件" : "Legal"} className="flex flex-wrap gap-x-5">
+                        {links.map(([href, label]) => (
+                            <Link key={href} href={`${href}?lang=${lang}`} className="inline-flex min-h-11 items-center hover:text-gv-gold hover:underline lg:min-h-8">{label}</Link>
+                        ))}
+                    </nav>
                 </div>
+                <p className="pr-16 leading-relaxed lg:pr-0">
+                    {zh
+                        ? "GV 资本信托并非持牌银行，而是私人投资机构。投资涉及亏损风险。使用本网站即表示您同意我们依据《2010 年个人资料保护法令》(PDPA) 收集及使用您的个人资料。"
+                        : "GV Capital Trust is not a licensed bank. We operate as a private investment vehicle. Investing involves risk of loss. By using this website, you agree to the collection and use of your personal data under the Personal Data Protection Act 2010 (PDPA)."}
+                </p>
             </div>
-            {/* Floating Email Support */}
             <a
                 href="mailto:support@gvcapital.asia"
-                className="fixed bottom-10 right-10 h-16 w-16 bg-[#C9A84C] rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(201,168,76,0.4)] hover:scale-110 active:scale-95 transition-all z-[90] group"
-                aria-label="Contact Support via Email"
+                aria-label={zh ? "发送电邮至 support@gvcapital.asia" : "Email us: support@gvcapital.asia"}
+                className={`nav-press group fixed right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-gv-gold text-white shadow-lg hover:bg-gv-gold/90 lg:bottom-6 lg:right-6 ${aboveBar ? "bottom-28" : "bottom-4"}`}
             >
-                <div className="absolute right-full mr-4 bg-white text-black text-[10px] font-black uppercase tracking-widest py-2 px-4 rounded-full opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none shadow-xl border border-black/5 whitespace-nowrap mb-2">
-                    {lang === "en" ? "Email Support: support@gvcapital.asia" : "发送邮件至 support@gvcapital.asia"}
-                </div>
-                <svg className="h-8 w-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
+                <span aria-hidden className="pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 py-2 font-semibold text-gray-900 opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                    {zh ? "发送电邮至 support@gvcapital.asia" : "Email us: support@gvcapital.asia"}
+                </span>
+                <Mail aria-hidden className="h-5 w-5" strokeWidth={1.75} />
             </a>
         </footer>
     );

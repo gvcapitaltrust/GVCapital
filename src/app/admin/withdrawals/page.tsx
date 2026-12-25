@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import WithdrawalsClient from "./WithdrawalsClient";
 
 export const metadata: Metadata = {
-    title: "Withdrawal Management",
+    title: "Withdrawals",
 };
 
 export default async function AdminWithdrawalsPage({

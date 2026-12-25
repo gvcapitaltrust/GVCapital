@@ -1,198 +1,95 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import { ArrowDownLeft, ArrowUpRight, Check, Coins, Search, UserCog, X, type LucideIcon } from "lucide-react";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
+import { usePaged } from "@/components/Pager";
+import { auditLabel } from "@/lib/auditLabel";
+import type { AuditEntry, AuditGroup } from "@/lib/auditLog";
+import { formatDate } from "@/lib/dateUtils";
+import { localToday } from "@/lib/fundCalendar";
 import { useAdmin } from "@/providers/AdminProvider";
-import { ArrowLeft } from "lucide-react";
+
+const ICON: Record<AuditGroup, [icon: LucideIcon, tone: string]> = {
+    deposit: [ArrowDownLeft, "bg-emerald-50 text-emerald-800"],
+    withdrawal: [ArrowUpRight, "bg-gv-gold/10 text-gv-gold"],
+    dividend: [Coins, "bg-gv-gold/10 text-gv-gold"],
+    kyc: [Check, "bg-emerald-50 text-emerald-800"],
+    account: [UserCog, "bg-slate-100 text-slate-700"],
+};
+const dayOf = (entry: AuditEntry) => localToday(new Date(entry.at));
+const usd = (n: number) => `$ ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function AuditClient({ lang }: { lang: "en" | "zh" }) {
-    const router = useRouter();
+    const zh = lang === "zh";
     const { combinedAuditLogs, loading } = useAdmin();
-    const [searchQuery, setSearchQuery] = useState("");
-    const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+    const [search, setSearch] = useState("");
+    const [group, setGroup] = useState<AuditGroup | "all">("all");
 
-    const t = {
-        en: {
-            title: "Activity History",
-            subtitle: "Review all management actions and financial approvals in real-time.",
-            searchPlaceholder: "Search by user email or admin...",
-            tableDate: "Timestamp",
-            tableAction: "Action",
-            tableUser: "Client",
-            tableAdmin: "Processed By",
-            tableDetails: "Details",
-            noLogs: "No activity history recorded."
-        },
-        zh: {
-            title: "活动历史",
-            subtitle: "实时查看所有管理操作和财务批准记录。",
-            searchPlaceholder: "搜索用户邮箱或管理员...",
-            tableDate: "时间戳",
-            tableAction: "操作",
-            tableUser: "客户",
-            tableAdmin: "处理人",
-            tableDetails: "详情",
-            noLogs: "暂无活动记录。"
-        }
-    }[lang];
+    const groups: [AuditGroup | "all", string][] = [
+        ["all", zh ? "全部" : "All"], ["deposit", zh ? "存款" : "Deposits"], ["withdrawal", zh ? "提款" : "Withdrawals"],
+        ["dividend", zh ? "股息" : "Dividends"], ["kyc", "KYC"], ["account", zh ? "户口更改" : "Account changes"],
+    ];
+    const staffOf = (e: AuditEntry) => e.staff === "System" ? (zh ? "系统" : "System") : e.staff ?? (zh ? "未记录" : "not recorded");
+    const query = search.trim().toLowerCase();
+    const found = combinedAuditLogs.filter((e) => (group === "all" || e.group === group)
+        && (!query || [e.client, e.email, staffOf(e), auditLabel(e.action, lang), e.reason, e.ref].some((text) => text.toLowerCase().includes(query))));
+    const perDay = new Map<string, number>();
+    found.forEach((e) => perDay.set(dayOf(e), (perDay.get(dayOf(e)) ?? 0) + 1));
+    const { pageRows, pager } = usePaged(found, lang);
+    const days = [...new Set(pageRows.map(dayOf))];
+    const today = localToday();
 
-    const filteredLogs = combinedAuditLogs.filter(log => {
-        const query = searchQuery.toLowerCase();
-        return (log.user_email || "").toLowerCase().includes(query) || 
-               (log.admin_username || "").toLowerCase().includes(query) ||
-               (log.action || "").toLowerCase().includes(query);
-    });
-
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>;
+    if (loading) return <PageSkeleton />;
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-            {/* Standard Header */}
-            <div className="flex items-center gap-6">
-                <button 
-                    onClick={() => router.push(`/admin?lang=${lang}`)}
-                    className="h-12 w-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-gv-gold transition-all shadow-sm hover:shadow-md"
-                >
-                    <ArrowLeft className="h-6 w-6" />
-                </button>
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-slate-900 uppercase tracking-tighter leading-none">{t.title}</h1>
-                    <p className="text-slate-400 text-sm font-medium">{t.subtitle}</p>
-                </div>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-gray-600 animate-in fade-in duration-300">
+            <div className="flex items-center gap-2">
+                <h1 className="text-sm font-semibold text-gray-900">{zh ? "操作记录" : "Audit Log"}</h1>
+                <InfoTip text={zh ? "职员的操作：批准、拒绝、付款与户口更改。时间为职员操作的时间；如未保存，则显示客户提交的时间并注明。" : "Actions taken by staff: approvals, rejections, payments and account changes. The time is when staff acted. Where it was not saved, the client's submission time is shown and marked."} />
+            </div>
+            <div className="relative">
+                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
+                <input type="search" aria-label={zh ? "搜索记录" : "Search records"} placeholder={zh ? "搜索客户、职员、操作或参考号码" : "Search client, staff, action or reference"} value={search} onChange={(e) => setSearch(e.target.value)} className="w-full pl-10!" />
+            </div>
+            <div role="group" aria-label={zh ? "记录类型" : "Record type"} className="flex flex-wrap gap-2">
+                {groups.map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={group === id} onClick={() => setGroup(id)} className={`nav-press min-h-11 rounded-full border px-3 lg:min-h-8 ${group === id ? "border-gv-gold bg-gv-gold/10 font-semibold text-gv-gold" : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"}`}>{label}</button>
+                ))}
             </div>
 
-            {/* Filter Controls Card - Separated from Header */}
-            <div className="bg-white border border-gray-200 rounded-[2.5rem] p-8 md:p-10 flex flex-wrap items-center gap-8 shadow-sm">
-                <div className="flex flex-col md:flex-row gap-4 min-w-full lg:min-w-[500px] flex-1">
-                    <div className="relative group flex-1">
-                        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-300 group-focus-within:text-gv-gold transition-colors">
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                        </div>
-                        <input
-                            type="text"
-                            placeholder={t.searchPlaceholder}
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="bg-slate-50 border border-slate-100 rounded-2xl pl-12 pr-6 py-4 text-xs w-full focus:outline-none focus:border-gv-gold focus:bg-white focus:shadow-xl transition-all font-bold placeholder:text-slate-300"
-                        />
+            {found.length === 0 && <p className="rounded-2xl border border-gray-200 bg-white py-8 text-center">{combinedAuditLogs.length ? (zh ? "没有符合的记录。" : "No matching records.") : (zh ? "暂无记录。" : "No records yet.")}</p>}
+            {days.map((day) => (
+                <section key={day} className="rounded-2xl border border-gray-200 bg-white p-3 sm:p-4">
+                    <div className="flex items-center justify-between gap-3">
+                        <h2 className="font-semibold text-gray-900">{day === today && (zh ? "今天，" : "Today, ")}{formatDate(`${day}T00:00`)}</h2>
+                        <p>{zh ? `${perDay.get(day)} 条记录` : `${perDay.get(day)} ${perDay.get(day) === 1 ? "record" : "records"}`}</p>
                     </div>
-                </div>
-            </div>
-
-            <div className="bg-white border border-gray-200 rounded-[30px] md:rounded-[40px] overflow-hidden shadow-2xl">
-                <div className="overflow-x-auto overflow-y-auto max-h-[600px] scrollbar-thin scrollbar-thumb-gray-200">
-                    {/* Desktop View (Table) */}
-                    <table className="w-full text-left hidden md:table">
-                        <thead className="bg-white border-b border-gray-200 text-[10px] font-black uppercase tracking-widest text-gray-400 sticky top-0 z-10">
-                            <tr>
-                                <th className="px-8 py-6">{t.tableDate}</th>
-                                <th className="px-8 py-6">{t.tableAction}</th>
-                                <th className="px-8 py-6">{t.tableUser}</th>
-                                <th className="px-8 py-6">{t.tableAdmin}</th>
-                                <th className="px-8 py-6 text-right">{t.tableDetails}</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                            {filteredLogs.map((log, i) => (
-                                <tr key={i} className="text-sm group hover:bg-gray-50 transition-colors">
-                                    <td className="px-8 py-6 text-gray-400 font-mono text-[10px]">{new Date(log.created_at).toLocaleString()}</td>
-                                    <td className="px-8 py-6">
-                                        <div className="flex items-center gap-2">
-                                            <div className={`h-1.5 w-1.5 rounded-full ${
-                                                log.auditType === 'transaction' ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-gv-gold shadow-[0_0_8px_rgba(212,175,55,0.5)]'
-                                            }`}></div>
-                                            <span className="font-black text-gray-900 uppercase tracking-tight text-xs">{log.action === 'Identification Verification' ? 'Account Verification' : log.action}</span>
-                                        </div>
-                                    </td>
-                                    <td className="px-8 py-6 text-gray-500 font-bold text-xs">{log.user_email}</td>
-                                    <td className="px-8 py-6">
-                                        <div className="text-[10px] font-black uppercase tracking-widest text-gray-400">{log.admin_username}</div>
-                                    </td>
-                                    <td className="px-8 py-6 text-right">
-                                        <div className="text-[10px] text-gray-500 font-bold uppercase tracking-tighter truncate max-w-[200px] ml-auto">
-                                            {log.rejection_reason || (log.amount ? `$ ${Number(log.amount).toFixed(2)}` : "Admin Action")}
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-
-                    {/* Mobile View (Grid Cards) */}
-                    <div className="md:hidden divide-y divide-gray-100">
-                        {filteredLogs.map((log, i) => {
-                            const isTransaction = log.auditType === 'transaction';
-                            const detailText = log.rejection_reason || (log.amount ? `$ ${Number(log.amount).toFixed(2)}` : "System Profile Update");
-                            const logId = `${log.created_at}-${i}`;
-                            const isExpanded = expandedLogId === logId;
-                            
+                    <ul className="mt-1 divide-y divide-gray-100">
+                        {pageRows.filter((e) => dayOf(e) === day).map((e) => {
+                            const [Icon, colour] = e.rejected ? [X, "bg-red-50 text-red-700"] as const : ICON[e.group];
                             return (
-                                <div key={i} className="flex flex-col animate-in slide-in-from-right-4 duration-300">
-                                    <div 
-                                        onClick={() => setExpandedLogId(isExpanded ? null : logId)}
-                                        className="px-6 py-5 space-y-4 hover:bg-gray-50 transition-colors cursor-pointer"
-                                    >
-                                        <div className="flex justify-between items-center">
-                                            <span className="text-gray-400 font-mono text-[9px] uppercase">{new Date(log.created_at).toLocaleDateString()}</span>
-                                            <div className="flex items-center gap-2">
-                                                <div className={`h-1.5 w-1.5 rounded-full ${isTransaction ? 'bg-emerald-500' : 'bg-gv-gold'}`}></div>
-                                                <span className={`text-[8px] font-black uppercase tracking-widest ${isTransaction ? 'text-emerald-500' : 'text-gv-gold'}`}>
-                                                    {isTransaction ? 'Transfer' : 'Activity'}
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <div className="flex justify-between items-end">
-                                            <div className="space-y-1">
-                                                <span className="text-[11px] font-black uppercase tracking-widest text-gray-900 leading-none block">{log.action === 'Identification Verification' ? 'Account Verification' : log.action}</span>
-                                                <span className="text-[8px] font-black text-gray-300 uppercase italic tracking-tighter truncate w-40 block">{log.user_email}</span>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-[10px] font-black text-gray-900 uppercase tracking-tight truncate max-w-[120px]">
-                                                    {detailText}
-                                                </p>
-                                                <p className="text-[7px] font-bold text-gray-300 uppercase tracking-widest">BY: {log.admin_username}</p>
-                                            </div>
-                                        </div>
+                                <li key={e.id} className="flex items-start gap-3 py-3">
+                                    <span aria-hidden className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${colour}`}><Icon className="h-4 w-4" strokeWidth={1.75} /></span>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-gray-900">{auditLabel(e.action, lang)}</p>
+                                        <p className="wrap-anywhere">{e.client || e.email || (zh ? "客户未记录" : "Client not recorded")}{e.client && e.email && ` (${e.email})`}</p>
+                                        <p className="wrap-anywhere">{zh ? "职员：" : e.staff ? "By " : "Staff "}{staffOf(e)}{e.ref && `${zh ? "，参考号码：" : ", ref "}${e.ref}`}</p>
+                                        {e.reason && <p className={`wrap-anywhere ${e.rejected ? "text-red-700" : ""}`}>{zh ? "原因：" : "Reason: "}{e.reason}</p>}
                                     </div>
-
-                                    {isExpanded && (
-                                        <div className="bg-gray-50 px-6 py-6 space-y-6 border-t border-gray-100 animate-in fade-in duration-300">
-                                            <div className="grid grid-cols-1 gap-5">
-                                                <div className="space-y-1.5">
-                                                    <span className="text-[8px] font-black uppercase text-gray-400 tracking-widest">Full Action Details</span>
-                                                    <p className="text-[10px] font-bold text-gray-700 leading-relaxed bg-white p-3 rounded-xl border border-gray-200/50 shadow-sm">
-                                                        {log.rejection_reason || detailText}
-                                                    </p>
-                                                </div>
-                                                
-                                                <div className="grid grid-cols-2 gap-4">
-                                                    <div className="space-y-1">
-                                                        <span className="text-[8px] font-black uppercase text-gray-400 tracking-widest">Complete Timestamp</span>
-                                                        <p className="text-[10px] font-mono font-bold text-gray-900 uppercase tracking-tighter">{new Date(log.created_at).toLocaleString()}</p>
-                                                    </div>
-                                                    <div className="space-y-1 text-right">
-                                                        <span className="text-[8px] font-black uppercase text-gray-400 tracking-widest">Processed By</span>
-                                                        <p className="text-[10px] font-black text-gv-gold uppercase tracking-tighter">{log.admin_username || "System"}</p>
-                                                    </div>
-                                                </div>
-
-                                                <div className="space-y-1 pt-2 border-t border-gray-100">
-                                                    <span className="text-[8px] font-black uppercase text-gray-400 tracking-widest">Target Client</span>
-                                                    <p className="text-[10px] font-bold text-gray-600 truncate">{log.user_email}</p>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
+                                    <div className="shrink-0 text-right tabular-nums">
+                                        {e.amount > 0 && <p className={`font-semibold ${e.flow === "in" ? "text-emerald-800" : e.flow === "out" ? "text-red-700" : "text-gray-900"}`}>{e.flow === "in" ? "+" : e.flow === "out" ? "-" : ""}{usd(e.amount)}</p>}
+                                        <p>{new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</p>
+                                        {e.submittedTime && <p>{zh ? "提交时间" : "Submitted"}</p>}
+                                    </div>
+                                </li>
                             );
                         })}
-                    </div>
-
-                    {filteredLogs.length === 0 && (
-                        <div className="p-20 text-center text-gray-400 font-black uppercase tracking-widest">{t.noLogs}</div>
-                    )}
-                </div>
-            </div>
+                    </ul>
+                </section>
+            ))}
+            {pager}
         </div>
     );
 }

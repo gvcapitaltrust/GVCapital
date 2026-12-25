@@ -4,21 +4,20 @@
  * Body: {
  *   network: 'tron' | 'sol' | 'bep20' | 'erc20',
  *   address: string,                  // new receive address
- *   qrPath?: string,                  // storage key returned by /upload-qr
+ *   qrPath: string,                   // storage key returned by /upload-qr
  *   confirmCode: string,              // last 6 chars of new address, typed by admin
  *   changeReason?: string,
  * }
  *
  * Admin-only. Performs a hard re-check that the QR at `qrPath` decodes to
- * exactly `address` before committing. Writes an audit row before updating
- * the active wallet_addresses row — if anything fails after the audit write,
- * the change is still traceable in the audit log.
+ * exactly `address` before committing. The QR is required every time: an old
+ * one left beside a new address sends client deposits to the old wallet.
  */
 
 import { NextResponse } from "next/server";
 import { requireAdmin, isAdminAuthFailure, getClientIp } from "@/lib/adminAuth";
 import { decodeQrFromBytes } from "@/lib/qrDecode";
-import { isWalletNetwork, type WalletNetwork } from "@/lib/walletAddresses";
+import { isAddressFor, isQrPathFor, isWalletNetwork, type WalletNetwork } from "@/lib/walletAddresses";
 
 export const runtime = "nodejs";
 
@@ -41,7 +40,7 @@ export async function POST(req: Request) {
         const networkRaw = (body as any).network;
         if (!isWalletNetwork(networkRaw)) {
             return NextResponse.json(
-                { error: "Invalid or missing network." },
+                { error: "Please choose a network." },
                 { status: 400 }
             );
         }
@@ -55,10 +54,17 @@ export async function POST(req: Request) {
             : null;
 
         if (!address) {
-            return NextResponse.json({ error: "Address is required." }, { status: 400 });
+            return NextResponse.json({ error: "Please enter the address." }, { status: 400 });
         }
         if (address.length > 128) {
-            return NextResponse.json({ error: "Address looks invalid (>128 chars)." }, { status: 400 });
+            return NextResponse.json({ error: "The address is too long. Please check it." }, { status: 400 });
+        }
+
+        if (!isAddressFor(network, address)) {
+            return NextResponse.json({ error: "This is not a valid address for the chosen network. Please check it." }, { status: 400 });
+        }
+        if (!qrPath || !isQrPathFor(network, qrPath)) {
+            return NextResponse.json({ error: "Please upload the QR code for this address." }, { status: 400 });
         }
 
         // Confirm code = last 6 chars of address, case-sensitive. Forces the
@@ -66,7 +72,7 @@ export async function POST(req: Request) {
         const expected = address.slice(-6);
         if (confirmCode !== expected) {
             return NextResponse.json(
-                { error: "Confirmation code does not match the last 6 characters of the address." },
+                { error: "The last 6 characters do not match the address." },
                 { status: 400 }
             );
         }
@@ -81,40 +87,36 @@ export async function POST(req: Request) {
         if (fetchErr) {
             console.error("[wallet update] fetch error:", fetchErr);
             return NextResponse.json(
-                { error: "Failed to load current wallet row." },
+                { error: "Could not load the current address. Please try again." },
                 { status: 500 }
             );
         }
 
-        // If the admin provided a new qrPath, hard-verify it decodes to exactly
-        // the typed address — never trust the client's claim from /upload-qr.
-        let nextQrPath: string | null = currentRow?.qr_path ?? null;
-        if (qrPath) {
-            const { data: dl, error: dlErr } = await auth.service.storage
-                .from("wallet-qr")
-                .download(qrPath);
-            if (dlErr || !dl) {
-                console.error("[wallet update] qr download error:", dlErr);
-                return NextResponse.json(
-                    { error: "Uploaded QR could not be re-read for verification." },
-                    { status: 400 }
-                );
-            }
-            const buf = Buffer.from(await dl.arrayBuffer());
-            const decoded = await decodeQrFromBytes(buf);
-            if (!decoded.ok) {
-                return NextResponse.json({ error: decoded.error }, { status: 400 });
-            }
-            if (decoded.text.trim() !== address) {
-                return NextResponse.json(
-                    {
-                        error: "QR contents do not match the typed address. Upload a QR that encodes the exact same string.",
-                        decoded: decoded.text,
-                    },
-                    { status: 400 }
-                );
-            }
-            nextQrPath = qrPath;
+        // Hard-verify the QR decodes to exactly the typed address — never trust
+        // the client's claim from /upload-qr.
+        const { data: dl, error: dlErr } = await auth.service.storage
+            .from("wallet-qr")
+            .download(qrPath);
+        if (dlErr || !dl) {
+            console.error("[wallet update] qr download error:", dlErr);
+            return NextResponse.json(
+                { error: "The QR code could not be read. Please upload it again." },
+                { status: 400 }
+            );
+        }
+        const buf = Buffer.from(await dl.arrayBuffer());
+        const decoded = await decodeQrFromBytes(buf);
+        if (!decoded.ok) {
+            return NextResponse.json({ error: decoded.error }, { status: 400 });
+        }
+        if (decoded.text.trim() !== address) {
+            return NextResponse.json(
+                {
+                    error: "The QR code does not match the address you typed. Please check both.",
+                    decoded: decoded.text,
+                },
+                { status: 400 }
+            );
         }
 
         // Upsert the wallet_addresses row.
@@ -125,7 +127,7 @@ export async function POST(req: Request) {
                 .from("wallet_addresses")
                 .update({
                     address,
-                    qr_path: nextQrPath,
+                    qr_path: qrPath,
                     is_active: true,
                     updated_at: now,
                     updated_by: auth.userId,
@@ -137,7 +139,7 @@ export async function POST(req: Request) {
             if (upErr || !updated) {
                 console.error("[wallet update] update error:", upErr);
                 return NextResponse.json(
-                    { error: "Failed to update wallet address." },
+                    { error: "The wallet address was not saved. Please try again." },
                     { status: 500 }
                 );
             }
@@ -148,7 +150,7 @@ export async function POST(req: Request) {
                 .insert({
                     network,
                     address,
-                    qr_path: nextQrPath,
+                    qr_path: qrPath,
                     is_active: true,
                     updated_by: auth.userId,
                     updated_by_email: auth.email,
@@ -158,7 +160,7 @@ export async function POST(req: Request) {
             if (insErr || !inserted) {
                 console.error("[wallet update] insert error:", insErr);
                 return NextResponse.json(
-                    { error: "Failed to create wallet address." },
+                    { error: "The wallet address was not saved. Please try again." },
                     { status: 500 }
                 );
             }
@@ -176,7 +178,7 @@ export async function POST(req: Request) {
                 old_address: currentRow?.address ?? null,
                 new_address: address,
                 old_qr_path: currentRow?.qr_path ?? null,
-                new_qr_path: nextQrPath,
+                new_qr_path: qrPath,
                 changed_by: auth.userId,
                 changed_by_email: auth.email,
                 changed_by_name: auth.fullName,
@@ -194,7 +196,7 @@ export async function POST(req: Request) {
                 id: walletId,
                 network,
                 address,
-                qr_path: nextQrPath,
+                qr_path: qrPath,
                 updated_at: now,
             },
         });

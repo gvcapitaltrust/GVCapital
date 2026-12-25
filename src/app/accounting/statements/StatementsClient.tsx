@@ -1,228 +1,109 @@
 "use client";
 
 import React, { useState } from "react";
+import { AlertTriangle, Check } from "lucide-react";
+import PageSkeleton from "@/components/PageSkeleton";
+import { bookAmount, bookUsd, type BookBalance } from "@/lib/books";
+import { formatDate } from "@/lib/dateUtils";
 import { useAccounting } from "@/providers/AccountingProvider";
-import { BarChart3, TrendingUp, TrendingDown, Scale, ArrowDownRight, ArrowUpRight, DollarSign } from "lucide-react";
+import PeriodSelect from "../PeriodSelect";
 
-type Tab = "pnl" | "balance" | "cashflow";
+type Row = { code?: string; name: string; value: number };
+type Section = { title: string; rows: Row[]; empty: string; total: string };
+
+const rowsOf = (balances: BookBalance[], sign = 1): Row[] => balances.map((b) => ({ code: b.account.code, name: b.account.name, value: sign * b.balance }));
+const totalOf = (rows: Row[]) => rows.reduce((total, r) => total + r.value, 0);
+
+function Statement({ title, dates, sections, result, resultName, bar = "bg-emerald-700", children }: { title: string; dates: string; sections: Section[]; result: number; resultName: string; bar?: string; children?: React.ReactNode }) {
+    const longest = Math.max(...sections.flatMap((s) => s.rows.map((r) => Math.abs(r.value))), 0.01);
+    return (
+        <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
+                <p>{dates}</p>
+            </div>
+            {sections.map((section) => (
+                <div key={section.title}>
+                    <h3 className="pb-1 font-semibold">{section.title}</h3>
+                    <ul className="divide-y divide-slate-100 border-y border-slate-100">
+                        {section.rows.map((row) => (
+                            <li key={row.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(0,1fr)_35%_8.5rem]">
+                                <span>{row.code && <span className="mr-2 tabular-nums">{row.code}</span>}<span className="text-slate-900">{row.name}</span></span>
+                                <span aria-hidden className="order-last col-span-2 h-2 overflow-hidden rounded-full bg-slate-100 sm:order-none sm:col-span-1">
+                                    <span className={`block h-full rounded-full ${row.value < 0 ? "bg-red-600" : bar}`} style={{ width: `${(Math.abs(row.value) / longest) * 100}%` }} />
+                                </span>
+                                <span className="text-right tabular-nums text-slate-900">{bookUsd(row.value)}</span>
+                            </li>
+                        ))}
+                        {section.rows.length === 0 && <li className="py-2">{section.empty}</li>}
+                    </ul>
+                    <p className="flex justify-between gap-3 py-2 font-semibold text-slate-900"><span>{section.total}</span><span className="tabular-nums">{bookUsd(totalOf(section.rows))}</span></p>
+                </div>
+            ))}
+            <p className={`flex items-center justify-between gap-3 rounded-xl p-3 font-semibold ${result <= -0.005 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`}><span>{resultName}</span><span className="text-sm tabular-nums">{bookUsd(result)}</span></p>
+            {children}
+        </section>
+    );
+}
 
 export default function StatementsClient() {
-    const { profitAndLoss, balanceSheet, cashFlowStatement, journalEntries, period, setPeriod, loading } = useAccounting();
-    const [activeTab, setActiveTab] = useState<Tab>("pnl");
+    const { profitAndLoss, balanceSheet, cashFlowStatement: cash, period, loading } = useAccounting();
+    const [tab, setTab] = useState<"pnl" | "balance" | "cash">("pnl");
+    if (loading) return <PageSkeleton />;
 
-    const periods = [
-        { label: "All Time", start: null, end: null },
-        { label: "This Month", start: new Date(new Date().getFullYear(), new Date().getMonth(), 1), end: new Date() },
-        { label: "This Quarter", start: new Date(new Date().getFullYear(), Math.floor(new Date().getMonth() / 3) * 3, 1), end: new Date() },
-        { label: "This Year", start: new Date(new Date().getFullYear(), 0, 1), end: new Date() },
-    ];
+    const end = formatDate(period.endDate ?? new Date());
+    const dates = period.startDate ? `${formatDate(period.startDate)} to ${end}` : `All records to ${end}`;
+    const difference = Math.abs(balanceSheet.totalAssets - balanceSheet.totalLiabilitiesEquity);
+    const balanced = difference < 0.01;
+    const equity = rowsOf(balanceSheet.equity);
+    if (Math.abs(balanceSheet.earlierIncome) >= 0.005) equity.push({ name: "Net income from earlier periods", value: balanceSheet.earlierIncome });
+    equity.push({ name: "Net income for this period", value: profitAndLoss.netIncome });
 
-    const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-        { id: "pnl", label: "Profit & Loss", icon: <TrendingUp className="h-4 w-4" /> },
-        { id: "balance", label: "Balance Sheet", icon: <Scale className="h-4 w-4" /> },
-        { id: "cashflow", label: "Cash Flow", icon: <DollarSign className="h-4 w-4" /> },
-    ];
-
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-indigo-500 border-t-transparent animate-spin rounded-full" /></div>;
-
-    const formatUSD = (n: number) => `$ ${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const tabs = [
+        ["pnl", "Profit and loss", profitAndLoss.netIncome],
+        ["balance", "Balance sheet", balanceSheet.totalAssets],
+        ["cash", "Cash flow", cash.netCashFlow],
+    ] as const;
 
     return (
-        <div className="space-y-4 animate-in fade-in duration-500 pb-20">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <h1 className="text-lg font-black text-slate-900 uppercase tracking-tighter leading-none flex items-center gap-2">
-                    <BarChart3 className="h-5 w-5 text-indigo-500" />
-                    Financial Statements
-                    <span className="text-[9px] font-bold text-slate-400 ml-2">({period.label})</span>
-                </h1>
-                <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
-                    {periods.map(p => (
-                        <button key={p.label} onClick={() => setPeriod({ startDate: p.start, endDate: p.end, label: p.label })}
-                            className={`px-2.5 py-1.5 rounded text-[8px] font-black uppercase tracking-widest transition-all ${period.label === p.label ? "bg-indigo-500 text-white" : "text-slate-400 hover:text-slate-700"}`}>{p.label}</button>
-                    ))}
-                </div>
+        <div className="mx-auto max-w-5xl space-y-3 text-xs text-slate-600 animate-in fade-in duration-300">
+            <div className="flex items-center justify-between gap-3">
+                <h1 className="text-sm font-semibold text-slate-900">Financial Statements</h1>
+                <PeriodSelect />
             </div>
-
-            {/* Tab Selector */}
-            <div className="flex gap-1 bg-white border border-slate-200 rounded-lg p-0.5">
-                {tabs.map(tab => (
-                    <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded text-[9px] font-black uppercase tracking-widest transition-all ${activeTab === tab.id ? "bg-indigo-500 text-white" : "text-slate-400 hover:text-slate-700"}`}>
-                        {tab.icon}<span className="hidden sm:inline">{tab.label}</span>
+            <div role="group" aria-label="Statement" className="grid grid-cols-3 gap-2 sm:gap-3">
+                {tabs.map(([id, label, value]) => (
+                    <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)} className={`nav-press min-w-0 rounded-2xl border p-2 text-left sm:p-3 ${tab === id ? "border-indigo-600 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+                        <span className="block font-semibold">{label}</span>
+                        <span className={`mt-1 block whitespace-normal text-xs font-semibold tabular-nums wrap-anywhere sm:text-sm ${value <= -0.005 ? "text-red-700" : "text-slate-900"}`}>{bookUsd(value)}</span>
                     </button>
                 ))}
             </div>
 
-            {/* ─── PROFIT & LOSS ─────────────────────────────────────────── */}
-            {activeTab === "pnl" && (
-                <div className="bg-white border border-slate-200 rounded-lg overflow-hidden animate-in fade-in duration-200">
-                    <div className="px-4 py-2 border-b border-slate-100 bg-slate-50">
-                        <h2 className="text-[9px] font-black uppercase tracking-widest text-slate-500">Profit & Loss Statement — {period.label}</h2>
-                    </div>
-                    <div className="px-4 py-2 border-b border-slate-100">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-emerald-500 mb-1">Revenue</p>
-                        {profitAndLoss.revenue.length > 0 ? (
-                            <div className="space-y-0.5 pl-3">
-                                {profitAndLoss.revenue.map(ab => (
-                                    <div key={ab.account.code} className="flex justify-between text-[9px] md:text-[10px] py-1 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors px-1">
-                                        <span className="font-bold text-slate-600 truncate max-w-[200px] md:max-w-none">
-                                            <span className="font-mono text-slate-400 mr-1.5 hidden sm:inline">{ab.account.code}</span>
-                                            {ab.account.name}
-                                        </span>
-                                        <span className="font-black tabular-nums text-emerald-600 whitespace-nowrap ml-2">{formatUSD(ab.balance)}</span>
-                                    </div>
-                                ))}
-                                <div className="flex justify-between text-[10px] pt-1 border-t border-slate-100 mt-1 font-black">
-                                    <span className="text-slate-500 uppercase tracking-widest text-[9px]">Total Revenue</span>
-                                    <span className="tabular-nums text-emerald-600">{formatUSD(profitAndLoss.revenue.reduce((s, a) => s + a.balance, 0))}</span>
-                                </div>
-                            </div>
-                        ) : <p className="text-[9px] text-slate-400 pl-3 italic">No revenue recorded.</p>}
-                    </div>
-                    <div className="px-4 py-2 border-b border-slate-100">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-red-400 mb-1">Expenses</p>
-                        {profitAndLoss.expenses.length > 0 ? (
-                            <div className="space-y-0.5 pl-3">
-                                {profitAndLoss.expenses.map(ab => (
-                                    <div key={ab.account.code} className="flex justify-between text-[9px] md:text-[10px] py-1 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors px-1">
-                                        <span className="font-bold text-slate-600 truncate max-w-[200px] md:max-w-none">
-                                            <span className="font-mono text-slate-400 mr-1.5 hidden sm:inline">{ab.account.code}</span>
-                                            {ab.account.name}
-                                        </span>
-                                        <span className="font-black tabular-nums text-red-500 whitespace-nowrap ml-2">({formatUSD(ab.balance)})</span>
-                                    </div>
-                                ))}
-                                <div className="flex justify-between text-[10px] pt-1 border-t border-slate-100 mt-1 font-black">
-                                    <span className="text-slate-500 uppercase tracking-widest text-[9px]">Total Expenses</span>
-                                    <span className="tabular-nums text-red-500">({formatUSD(profitAndLoss.expenses.reduce((s, a) => s + a.balance, 0))})</span>
-                                </div>
-                            </div>
-                        ) : <p className="text-[9px] text-slate-400 pl-3 italic">No expenses recorded.</p>}
-                    </div>
-                    <div className={`px-4 py-2.5 flex justify-between items-center ${profitAndLoss.netIncome >= 0 ? "bg-emerald-50" : "bg-red-50"}`}>
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-700">Net Income / (Loss)</span>
-                        <span className={`text-sm font-black tabular-nums ${profitAndLoss.netIncome >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                            {profitAndLoss.netIncome >= 0 ? "" : "("}{formatUSD(profitAndLoss.netIncome)}{profitAndLoss.netIncome < 0 ? ")" : ""}
-                        </span>
-                    </div>
-                </div>
+            {tab === "pnl" && (
+                <Statement title="Profit and loss" dates={dates} result={profitAndLoss.netIncome} resultName={profitAndLoss.netIncome <= -0.005 ? "Net loss" : "Net income"} sections={[
+                    { title: "Income", rows: rowsOf(profitAndLoss.revenue), empty: "No income in this period.", total: "Total income" },
+                    { title: "Expenses", rows: rowsOf(profitAndLoss.expenses, -1), empty: "No expenses in this period.", total: "Total expenses" },
+                ]} />
             )}
-
-            {/* ─── BALANCE SHEET ──────────────────────────────────────────── */}
-            {activeTab === "balance" && (
-                <div className="space-y-3 animate-in fade-in duration-200">
-                    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="px-4 py-1.5 border-b border-slate-100 bg-blue-50">
-                            <h3 className="text-[9px] font-black uppercase tracking-widest text-blue-600">Assets</h3>
-                        </div>
-                        <div className="px-4 py-2 space-y-0.5">
-                            {balanceSheet.assets.map(ab => (
-                                <div key={ab.account.code} className="flex justify-between text-[9px] md:text-[10px] py-1 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors px-1">
-                                    <span className="font-bold text-slate-600 truncate max-w-[200px] md:max-w-none">
-                                        <span className="font-mono text-slate-400 mr-1.5 hidden sm:inline">{ab.account.code}</span>
-                                        {ab.account.name}
-                                    </span>
-                                    <span className="font-black tabular-nums text-slate-900 whitespace-nowrap ml-2">{formatUSD(ab.balance)}</span>
-                                </div>
-                            ))}
-                            {balanceSheet.assets.length === 0 && <p className="text-[9px] text-slate-400 italic">No asset accounts.</p>}
-                        </div>
-                        <div className="px-4 py-1.5 border-t border-slate-100 bg-slate-50 flex justify-between text-[10px] font-black">
-                            <span className="text-slate-500 uppercase tracking-widest text-[9px]">Total Assets</span>
-                            <span className="tabular-nums text-blue-600">{formatUSD(balanceSheet.totalAssets)}</span>
-                        </div>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="px-4 py-1.5 border-b border-slate-100 bg-amber-50">
-                            <h3 className="text-[9px] font-black uppercase tracking-widest text-amber-600">Liabilities</h3>
-                        </div>
-                        <div className="px-4 py-2 space-y-0.5">
-                            {balanceSheet.liabilities.map(ab => (
-                                <div key={ab.account.code} className="flex justify-between text-[9px] md:text-[10px] py-1 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors px-1">
-                                    <span className="font-bold text-slate-600 truncate max-w-[200px] md:max-w-none">
-                                        <span className="font-mono text-slate-400 mr-1.5 hidden sm:inline">{ab.account.code}</span>
-                                        {ab.account.name}
-                                    </span>
-                                    <span className="font-black tabular-nums text-slate-900 whitespace-nowrap ml-2">{formatUSD(ab.balance)}</span>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                        <div className="px-4 py-1.5 border-b border-slate-100 bg-violet-50">
-                            <h3 className="text-[9px] font-black uppercase tracking-widest text-violet-600">Equity</h3>
-                        </div>
-                        <div className="px-4 py-2 space-y-0.5">
-                            {balanceSheet.equity.map(ab => (
-                                <div key={ab.account.code} className="flex justify-between text-[9px] md:text-[10px] py-1 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors px-1">
-                                    <span className="font-bold text-slate-600 truncate max-w-[200px] md:max-w-none">
-                                        <span className="font-mono text-slate-400 mr-1.5 hidden sm:inline">{ab.account.code}</span>
-                                        {ab.account.name}
-                                    </span>
-                                    <span className="font-black tabular-nums text-slate-900 whitespace-nowrap ml-2">{formatUSD(ab.balance)}</span>
-                                </div>
-                            ))}
-                            <div className="flex justify-between text-[10px] pt-1 border-t border-slate-100 mt-1">
-                                <span className="font-bold text-slate-700 italic">Current Period Net Income</span>
-                                <span className={`font-black tabular-nums ${profitAndLoss.netIncome >= 0 ? "text-emerald-600" : "text-red-500"}`}>{formatUSD(profitAndLoss.netIncome)}</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div className={`border rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[9px] md:text-[10px] ${Math.abs(balanceSheet.totalAssets - balanceSheet.totalLiabilitiesEquity) < 0.01 ? "bg-emerald-50 border-emerald-200" : "bg-red-50 border-red-200"}`}>
-                        <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-4 font-bold text-slate-500">
-                            <span>A = L + E</span>
-                            <span className="hidden md:inline">|</span>
-                            <span>Assets: {formatUSD(balanceSheet.totalAssets)}</span>
-                            <span className="hidden md:inline">=</span>
-                            <span>L+E: {formatUSD(balanceSheet.totalLiabilitiesEquity)}</span>
-                        </div>
-                        <span className={`font-black uppercase tracking-widest ${Math.abs(balanceSheet.totalAssets - balanceSheet.totalLiabilitiesEquity) < 0.01 ? "text-emerald-600" : "text-red-500"}`}>
-                            {Math.abs(balanceSheet.totalAssets - balanceSheet.totalLiabilitiesEquity) < 0.01 ? "✓ OK" : "✗ ERR"}
-                        </span>
-                    </div>
-                </div>
+            {tab === "balance" && (
+                <Statement title="Balance sheet" bar="bg-indigo-600" dates={`At ${end}`} result={balanceSheet.totalLiabilitiesEquity} resultName="Total liabilities and equity" sections={[
+                    { title: "Assets", rows: rowsOf(balanceSheet.assets), empty: "No assets recorded.", total: "Total assets" },
+                    { title: "Liabilities", rows: rowsOf(balanceSheet.liabilities), empty: "No liabilities recorded.", total: "Total liabilities" },
+                    { title: "Equity", rows: equity, empty: "", total: "Total equity" },
+                ]}>
+                    <p className={`flex items-center gap-2 font-semibold ${balanced ? "text-emerald-800" : "text-red-700"}`}>
+                        {balanced ? <Check aria-hidden className="h-4 w-4" /> : <AlertTriangle aria-hidden className="h-4 w-4" />}
+                        {balanced ? "Balanced: total assets equal total liabilities and equity." : `Not balanced: $ ${bookAmount(difference)} difference.`}
+                    </p>
+                </Statement>
             )}
-
-            {/* ─── CASH FLOW ────────────────────────────────────────────── */}
-            {activeTab === "cashflow" && (
-                <div className="bg-white border border-slate-200 rounded-lg overflow-hidden animate-in fade-in duration-200">
-                    <div className="px-4 py-2 border-b border-slate-100 bg-slate-50">
-                        <h2 className="text-[9px] font-black uppercase tracking-widest text-slate-500">Statement of Cash Flows — {period.label}</h2>
-                    </div>
-                    <div className="px-4 py-2 border-b border-slate-100">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-indigo-500 mb-1">Operating Activities</p>
-                        <div className="flex justify-between text-[10px] py-0.5 pl-3">
-                            <span className="font-bold text-slate-600">Dividends & Bonuses Paid</span>
-                            <span className="font-black tabular-nums text-red-500">({formatUSD(Math.abs(cashFlowStatement.operating))})</span>
-                        </div>
-                        <div className="flex justify-between text-[10px] pt-1 border-t border-slate-100 mt-1 font-black">
-                            <span className="text-slate-500 uppercase tracking-widest text-[9px]">Net Operating</span>
-                            <span className={`tabular-nums ${cashFlowStatement.operating >= 0 ? "text-emerald-600" : "text-red-500"}`}>{cashFlowStatement.operating >= 0 ? "" : "("}{formatUSD(cashFlowStatement.operating)}{cashFlowStatement.operating < 0 ? ")" : ""}</span>
-                        </div>
-                    </div>
-                    <div className="px-4 py-2 border-b border-slate-100">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-indigo-500 mb-1">Financing Activities</p>
-                        <div className="space-y-0.5 pl-3">
-                            {cashFlowStatement.details.filter(d => d.label !== "Dividends & Bonuses Paid").map((d, i) => (
-                                <div key={i} className="flex justify-between text-[10px] py-0.5">
-                                    <span className="font-bold text-slate-600">{d.label}</span>
-                                    <span className={`font-black tabular-nums ${d.amount >= 0 ? "text-emerald-600" : "text-red-500"}`}>{d.amount < 0 ? "(" : ""}{formatUSD(d.amount)}{d.amount < 0 ? ")" : ""}</span>
-                                </div>
-                            ))}
-                        </div>
-                        <div className="flex justify-between text-[10px] pt-1 border-t border-slate-100 mt-1 font-black">
-                            <span className="text-slate-500 uppercase tracking-widest text-[9px]">Net Financing</span>
-                            <span className={`tabular-nums ${cashFlowStatement.financing >= 0 ? "text-emerald-600" : "text-red-500"}`}>{formatUSD(cashFlowStatement.financing)}</span>
-                        </div>
-                    </div>
-                    <div className={`px-4 py-2.5 flex justify-between items-center ${cashFlowStatement.netCashFlow >= 0 ? "bg-emerald-50" : "bg-red-50"}`}>
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-700">Net Change in Cash</span>
-                        <span className={`text-sm font-black tabular-nums ${cashFlowStatement.netCashFlow >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                            {cashFlowStatement.netCashFlow >= 0 ? "+" : "-"} {formatUSD(cashFlowStatement.netCashFlow)}
-                        </span>
-                    </div>
-                </div>
+            {tab === "cash" && (
+                <Statement title="Cash flow" dates={dates} result={cash.netCashFlow} resultName="Change in cash" sections={[
+                    { title: "Operating activities", rows: [{ name: "Dividends and bonuses paid", value: cash.operating }], empty: "", total: "Net operating" },
+                    { title: "Investing activities", rows: [{ name: "Net transfers from trading funds", value: cash.investing }], empty: "", total: "Net investing" },
+                    { title: "Financing activities", rows: cash.details.map((d) => ({ name: d.label, value: d.amount })), empty: "", total: "Net financing" },
+                ]} />
             )}
         </div>
     );

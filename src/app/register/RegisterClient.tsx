@@ -1,568 +1,289 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import GlobalFooter from "@/components/GlobalFooter";
-import { supabase } from "@/lib/supabaseClient";
-import { generateUUID, safeStorage } from "@/lib/authUtils";
+import { CircleCheck, Eye, EyeOff, LoaderCircle, Lock, Mail, UserRound, type LucideIcon } from "lucide-react";
+import Ring from "@/app/admin/users/Ring";
 import { sendRegistrationEmailsAction } from "@/app/actions/email";
+import AuthPage, { authButton } from "@/components/AuthPage";
+import Dialog from "@/components/Dialog";
+import PasswordInput from "@/components/PasswordInput";
+import { generateUUID, safeStorage } from "@/lib/authUtils";
+import { isAdult, stillNeeded, type RegistrationField } from "@/lib/registration";
+import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/providers/AuthProvider";
+import { AGREEMENT } from "./agreement";
+
+const EMPTY = { fullName: "", gender: "", dob: "", email: "", password: "", confirm: "", pin: "" };
+type Referral = { status: "empty" | "checking" | "missing" | "failed" } | { status: "found"; id: string; username: string };
+
+const lookUp = async (username: string): Promise<{ found: boolean; id: string; username: string }> => {
+    const res = await fetch(`/api/auth/lookup-user?username=${encodeURIComponent(username)}`);
+    if (!res.ok) throw new Error("User lookup failed");
+    return res.json();
+};
 
 export default function RegisterPage() {
     const router = useRouter();
+    const { refresh } = useAuth();
     const searchParams = useSearchParams();
-    const [lang, setLang] = useState<"en" | "zh">("en");
-    const [fullName, setFullName] = useState("");
-    const [gender, setGender] = useState("");
-    const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("");
-    const [confirmPassword, setConfirmPassword] = useState("");
-    const [dob, setDob] = useState("");
-    const [isAgreed, setIsAgreed] = useState(false);
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [isLoading, setIsLoading] = useState(false);
-    const [errorMsg, setErrorMsg] = useState("");
-    const [referralCode, setReferralCode] = useState("");
-    const [isRefReadOnly, setIsRefReadOnly] = useState(false);
-    const [inviterUsername, setInviterUsername] = useState("");
-    const [isReferralValid, setIsReferralValid] = useState(false); // Default to false as it's required
-    const [isValidatingReferral, setIsValidatingReferral] = useState(false);
-    const [referralCheckMsg, setReferralCheckMsg] = useState("");
-    const [inviterId, setInviterId] = useState<string | null>(null);
-    const [securityPin, setSecurityPin] = useState("");
+    const zh = searchParams?.get("lang") === "zh";
+    const lang = zh ? "zh" : "en";
+    const linkCode = searchParams?.get("ref") ?? "";
+    const [values, setValues] = useState(EMPTY);
+    const [code, setCode] = useState(linkCode);
+    const [referral, setReferral] = useState<Referral>({ status: linkCode ? "checking" : "empty" });
+    const [checks, setChecks] = useState(0);
+    const [agreed, setAgreed] = useState(false);
+    const [reading, setReading] = useState(false);
+    const [pinShown, setPinShown] = useState(false);
+    const [tried, setTried] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<"taken" | "failed" | null>(null);
+    // Sign-up done but the profile not saved: the next try goes on from here.
+    const signedUp = useRef<{ id: string; email: string } | null>(null);
 
     useEffect(() => {
-        const l = searchParams?.get("lang");
-        if (l === "zh") setLang("zh");
-
-        const ref = searchParams?.get("ref");
-        if (ref) {
-            setReferralCode(ref);
-            setIsRefReadOnly(true);
-            validateReferral(ref);
-        }
-    }, [searchParams]);
-
-    const validateReferral = async (code: string) => {
-        const cleanCode = code.trim().toLowerCase();
-        if (!cleanCode) {
-            setIsReferralValid(false);
-            setInviterUsername("");
-            setReferralCheckMsg(lang === "en" ? "Referral code is required for access." : "访问需要推荐码。");
-            return;
-        }
-
-        setIsValidatingReferral(true);
-        try {
-            const res = await fetch(`/api/auth/lookup-user?username=${encodeURIComponent(cleanCode)}`);
-            const data = await res.json();
-
-            if (!res.ok || !data?.found) {
-                setIsReferralValid(false);
-                setInviterUsername("");
-                setInviterId(null);
-                setReferralCheckMsg(lang === "en" ? "Invalid Referral Code. Access to GV Capital is by invitation only." : "无效的推荐码。GV资本的访问仅限受邀。");
-            } else {
-                setIsReferralValid(true);
-                setInviterUsername(data.username);
-                setInviterId(data.id);
-                setReferralCheckMsg(lang === "en" ? `You have been successfully invited by ${data.username}.` : `您已成功受 ${data.username} 邀请。`);
+        const username = code.trim().toLowerCase();
+        if (!username) return;
+        let current = true;
+        const timer = setTimeout(async () => {
+            try {
+                const data = await lookUp(username);
+                if (current) setReferral(data.found ? { status: "found", id: data.id, username: data.username } : { status: "missing" });
+            } catch {
+                if (current) setReferral({ status: "failed" });
             }
-        } catch (err) {
-            setIsReferralValid(false);
-        } finally {
-            setIsValidatingReferral(false);
-        }
+        }, 500);
+        return () => { current = false; clearTimeout(timer); };
+    }, [code, checks]);
+
+    const set = (name: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement>) => setValues({ ...values, [name]: e.target.value });
+
+    const needed = stillNeeded({ ...values, referralFound: referral.status === "found", agreed });
+    const done = needed.filter((part) => part.length === 0).length;
+    const names: Record<RegistrationField, string> = zh
+        ? { fullName: "姓名", gender: "性别", dob: "出生日期", referral: "推荐码", email: "电子邮件地址", password: "密码", confirm: "确认密码", pin: "6 位数安全密码 (PIN)", agreement: "协议" }
+        : { fullName: "full name", gender: "gender", dob: "date of birth", referral: "referral code", email: "email address", password: "password", confirm: "confirm password", pin: "6-digit PIN", agreement: "agreement" };
+
+    // Shown after the first try to register, or as soon as what was typed is certainly wrong.
+    const errors: Partial<Record<RegistrationField, string | false>> = {
+        fullName: tried && (zh ? "请输入姓名。" : "Enter your full name."),
+        gender: tried && (zh ? "请选择性别。" : "Select your gender."),
+        dob: values.dob > "1900" && !isAdult(values.dob) ? (zh ? "您必须年满 18 岁才能注册。" : "You must be 18 or above to register.") : tried && (zh ? "请输入出生日期。" : "Enter your date of birth."),
+        referral: referral.status === "missing" ? (zh ? "找不到此推荐码，请检查后再试。" : "Referral code not found. Please check and try again.")
+            : referral.status === "failed" ? (zh ? "未能检查推荐码，请按“注册”重试。" : "Could not check the code. Select Register to try again.")
+            : tried && referral.status === "empty" && (zh ? "请输入推荐码。" : "Enter a referral code."),
+        email: tried && (zh ? "请输入正确的电子邮件地址。" : "Enter a valid email address."),
+        password: tried && (zh ? "密码至少需要 8 个字符。" : "The password must have at least 8 characters."),
+        confirm: (tried || values.confirm.length >= Math.max(values.password.length, 1)) && (zh ? "两次输入的密码不一致。" : "The passwords do not match."),
+        pin: tried && (zh ? "安全密码 (PIN) 必须是 6 位数字。" : "The PIN must be 6 digits."),
+        agreement: tried && (zh ? "请阅读并同意协议。" : "Read and agree to the agreement."),
     };
+    const errorOf = (field: RegistrationField) => needed.flat().includes(field) && errors[field] || "";
+    const errorLine = (field: RegistrationField) => <p id={`${field}-error`} aria-live="polite" className="mt-1 text-red-700 empty:hidden">{errorOf(field)}</p>;
+    const about = (field: RegistrationField) => ({ "aria-invalid": !!errorOf(field), "aria-describedby": `${field}-error` });
 
+    const register = async (inviter: { id: string; username: string }) => {
+        // System username: first word + initials of the others + last 2 digits of the birth year
+        const parts = values.fullName.trim().split(/\s+/);
+        const base = parts[0].toLowerCase() + parts.slice(1).map((p) => p.charAt(0).toLowerCase()).join("") + values.dob.slice(2, 4);
+        let username = base;
+        let owner = await lookUp(username);
+        // Our own name means the last try did save the profile.
+        const saved = () => owner.found && owner.id === signedUp.current?.id;
+        for (let n = 2; owner.found && !saved(); n++) owner = await lookUp(username = `${base}${n}`);
 
-    useEffect(() => {
-        if (!isRefReadOnly) {
-            const timer = setTimeout(() => validateReferral(referralCode), 500);
-            return () => clearTimeout(timer);
-        }
-    }, [referralCode, isRefReadOnly]);
-
-
-    interface ContentItem {
-        title: string;
-        subtitle: string;
-        name: string;
-        genderLabel: string;
-        male: string;
-        female: string;
-        emailLabel: string;
-        passwordLabel: string;
-        agreementPrefix: string;
-        agreementLink: string;
-        button: string;
-        footer: string;
-        link: string;
-        placeholder_name: string;
-        placeholder_email: string;
-        placeholder_pass: string;
-        modalTitle: string;
-        modalAgree: string;
-        modalReject: string;
-        referralLabel: string;
-        referralNote: string;
-        referralInvalid: string;
-        pdpaNote: string;
-        agreementBody: string;
-        securityPinLabel: string;
-        securityPinPlaceholder: string;
-        dobLabel: string;
-        confirmPasswordLabel: string;
-        passMismatch: string;
-    }
-
-    const content: Record<"en" | "zh", ContentItem> = {
-        en: {
-            title: "Open Account",
-            subtitle: "Join the GV Capital Trust Network",
-            name: "Full Name",
-            genderLabel: "Gender",
-            male: "Male",
-            female: "Female",
-            emailLabel: "Email Address",
-            passwordLabel: "Password",
-            agreementPrefix: "I agree to the ",
-            agreementLink: "Private Investment Agreement",
-            button: "Create Account",
-            footer: "Already have an account? ",
-            link: "Sign In",
-            placeholder_name: "John Doe",
-            placeholder_email: "name@example.com",
-            placeholder_pass: "Minimum 8 characters",
-            modalTitle: "Private Investment Agreement",
-            modalAgree: "I Agree",
-            modalReject: "I Reject",
-            referralLabel: "Referral Code (Required)",
-            referralNote: "GV Capital Group is an exclusive network. Access is by invitation only.",
-            referralInvalid: "Invalid Referral Code. Please check again.",
-            pdpaNote: "By submitting, you consent to GV Capital Trust processing your personal data in accordance with the Personal Data Protection Act 2010 (PDPA) for the purposes of identity verification and investment management.",
-            agreementBody: `
-                GV CAPITAL TRUST
-                MASTER PRIVATE WEALTH & INVESTMENT AGREEMENT (V.2026.02)
-
-                This Master Private Wealth & Investment Agreement ("Agreement") governs the relationship between GV Capital Trust ("The Trust") and the registered user ("The Client"). By acknowledging this agreement, The Client enters into a binding fiduciary arrangement under the following distinct terms:
-
-                1. SCOPE OF WEALTH MANAGEMENT
-                The Client acknowledges that The Trust actively manages capital through global high-yield instruments, private equity distributions, and strategic forex positioning. The Trust targets specified monthly dividend benchmarks but does not legally guarantee absolute, fixed-rate yields against global market volatility.
-
-                2. CAPITAL LOCK-IN & WITHDRAWAL PROTOCOLS
-                To maintain systemic liquidity and secure high-yield global positions, all deposits are subject to a mandatory 6-month capital lock-in period from the date of respective deposit clearance, or 12-months for VVIP Tier clients. Any emergency premature withdrawal requests submitted prior to the completion of the respective lock-in period will incur an automatic forty percent (40%) liquidation penalty against the principal amount. Profits and dividends are excluded from this lock-in and remain eligible for regular withdrawal.
-
-                3. CONFIDENTIALITY & NON-DISCLOSURE
-                The Trust operates an exclusive, invitation-only architecture. The Client agrees to maintain strict confidentiality regarding The Trust's proprietary investment strategies, internal financial data, client dashboards, and tiered privileges. Unauthorized external disclosure, publishing, or syndication of The Trust's materials is strictly prohibited and grounds for immediate account termination without prejudice.
-
-                4. REPRESENTATIONS & WARRANTIES
-                The Client represents that they are acting as a principal and not as an agent on behalf of any third party. The Client affirms they possess adequate financial resources and understanding to engage in private wealth management. Furthermore, The Client certifies that all funds deposited derive from legitimate sources strictly compliant with international Anti-Money Laundering (AML) regulations.
-
-                5. SECURITY & KYC COMPLIANCE
-                The Client is solely responsible for maintaining the absolute security of their account credentials and 6-digit Security PIN. The Trust reserves the right to suspend or lock accounts pending mandatory Know Your Customer (KYC) verification procedures to protect the integrity of the platform ecosystem.
-
-                By clicking "I Agree", The Client executes this binding digital contract, acknowledging full comprehension and unconditional acceptance of all terms herein.
-            `,
-            securityPinLabel: "Security PIN (6 Digits)",
-            securityPinPlaceholder: "Used for withdrawals",
-            dobLabel: "Date of Birth",
-            confirmPasswordLabel: "Confirm Password",
-            passMismatch: "Passwords do not match."
-        },
-        zh: {
-            title: "开通账户",
-            subtitle: "加入 GV 资本信托网络",
-            name: "全名",
-            genderLabel: "性别",
-            male: "男",
-            female: "女",
-            emailLabel: "电子邮件地址",
-            passwordLabel: "密码",
-            agreementPrefix: "我同意 ",
-            agreementLink: "私人投资协议",
-            button: "创建账户",
-            footer: "已经有账户了？ ",
-            link: "登录",
-            placeholder_name: "张三",
-            placeholder_email: "name@example.com",
-            placeholder_pass: "最少 8 个字符",
-            modalTitle: "私人投资协议",
-            modalAgree: "我同意",
-            modalReject: "我拒绝",
-            referralLabel: "推荐码 (必填)",
-            referralNote: "GV资本集团是一个专属网络。访问仅限受邀。",
-            referralInvalid: "推荐码无效。请再次检查。",
-            pdpaNote: "提交即表示您同意 GV 资本信托根据 2010 年个人数据保护法 (PDPA) 处理您的个人数据，用于身份验证和投资管理目的。",
-            agreementBody: `
-                GV 资本信托
-                主私人财富与投资协议 (V.2026.02)
-
-                本主私人财富与投资协议（“协议”）约束 GV 资本信托（“信托”）与注册用户（“客户”）之间的关系。通过确认本协议，客户将在以下明确条款下签订具有约束力的受托安排：
-
-                1. 财富管理范围
-                客户了解，信托通过全球高收益工具、私募股权分配及战略外汇定位进行主动的资本管理。信托以特定的月度派息作为基准目标，但在面临全球市场波动时，不构成对绝对固定收益的法律保证。
-
-                2. 资本锁定期与提款协议
-                为维持系统的流动性并保障高收益的全球头寸，所有入金笔数自清算之日起，自动受到 6 个月（或 VVIP 客户的 12 个月）的强制资本锁定期限制。若在相应的锁定期完成前提交紧急提前提款申请，将对提取本金自动扣除百分之四十（40%）的清算违约金。账户利润及派息分红不受此锁定期限制，可随时进行常规提款。
-
-                3. 保密规定与反披露
-                信托实行专属的仅限受邀访问架构。客户同意对信托的专有投资策略、内部财务数据、客户终端以及等级特权保持绝对的保密。严禁未经授权向外部披露、发布或分发信托材料，违者将导致账户立即终止而无法追溯。
-
-                4. 声明与保证
-                客户声明，其作为本金所有人行事，而非任何第三方的代理。客户确认其拥有足够的财务资源和认知来参与私人财富管理。此外，客户保证所有入金资金均来源合法，并严格遵守国际反洗钱（AML）法规。
-
-                5. 安全与 KYC 合规
-                客户对维护其账户凭证及 6 位数安全免密验证码的绝对安全负全责。为了保护平台生态系统的完整性，信托保留在等待强制性的了解您的客户（KYC）验证程序完成期间暂停或锁定账户的权利。
-
-                点击“我同意”，即表示客户签署此具有约束力的数字合同，确认全面理解并无条件接受此处的全部条款。
-            `,
-            securityPinLabel: "安全密码 (6 位数字)",
-            securityPinPlaceholder: "用于提款验证",
-            dobLabel: "出生日期",
-            confirmPasswordLabel: "确认密码",
-            passMismatch: "两次输入的密码不一致。"
-        },
-    };
-
-    const t = content[lang];
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!isAgreed || !isReferralValid || !gender || !dob || !fullName) {
-            setErrorMsg(lang === 'en' ? "Please complete all required fields including Full Name and Date of Birth." : "请填写所有必填字段，包括全名和出生日期。");
-            return;
-        }
-        if (password !== confirmPassword) {
-            setErrorMsg(t.passMismatch);
-            return;
-        }
-        setIsLoading(true);
-        setErrorMsg("");
-
-        try {
-            // Generate system username: First word + initials of others + last 2 digits of YOB
-            const generateBaseUsername = () => {
-                const parts = fullName.trim().split(/\s+/);
-                if (parts.length === 0) return "user";
-                const first = parts[0].toLowerCase();
-                const initials = parts.slice(1).map(p => p.charAt(0).toLowerCase()).join("");
-                const year = new Date(dob).getFullYear().toString().slice(-2);
-                return `${first}${initials}${year}`;
-            };
-
-            const baseUsername = generateBaseUsername();
-            
-            // Ensure uniqueness
-            let finalUsername = baseUsername;
-            let counter = 1;
-            let isUnique = false;
-            
-            while (!isUnique) {
-                const res = await fetch(`/api/auth/lookup-user?username=${encodeURIComponent(finalUsername)}`);
-                const data = await res.json();
-
-                if (!data?.found) {
-                    isUnique = true;
-                } else {
-                    counter++;
-                    finalUsername = `${baseUsername}${counter}`;
-                }
-            }
-
+        const email = values.email.trim().toLowerCase(); // as Supabase stores it
+        if (signedUp.current?.email !== email) {
             const { data: { user }, error } = await supabase.auth.signUp({
                 email,
-                password,
-                options: {
-                    data: {
-                        full_name: fullName,
-                        username: finalUsername,
-                        kyc_completed: false,
-                        role: 'User'
-                    }
-                }
+                password: values.password,
+                options: { data: { full_name: values.fullName, username, kyc_completed: false, role: "User" } },
             });
-
             if (error) throw error;
+            if (!user) throw new Error("Sign-up returned no user");
+            signedUp.current = { id: user.id, email };
+        }
 
-            if (user) {
-                // Safely resolve referral ID if exists
-                let resolvedReferralId = inviterId || null;
+        let deviceId = safeStorage.getItem("gv_device_session_id");
+        if (!deviceId) {
+            deviceId = generateUUID();
+            safeStorage.setItem("gv_device_session_id", deviceId);
+        }
 
-                // Device ID Management for single-session enforcement
-                let deviceId = null;
-                if (typeof window !== "undefined") {
-                    deviceId = safeStorage.getItem("gv_device_session_id");
-                    if (!deviceId) {
-                        deviceId = generateUUID();
-                        safeStorage.setItem("gv_device_session_id", deviceId);
-                    }
-                }
+        const { error } = saved() ? { error: null } : await supabase.from("profiles").upsert([{
+            id: signedUp.current.id,
+            email,
+            full_name: values.fullName,
+            username,
+            balance: 0,
+            profit: 0,
+            kyc_completed: false,
+            referred_by: inviter.id,
+            referred_by_username: inviter.username,
+            security_pin: values.pin,
+            gender: values.gender,
+            dob: values.dob,
+            active_sessions: [deviceId],
+        }], { onConflict: "id" });
+        if (error) throw error;
 
-                const profileData: any = {
-                    id: user.id,
-                    email: email,
-                    full_name: fullName,
-                    username: finalUsername,
-                    balance: 0,
-                    profit: 0,
-                    kyc_completed: false,
-                    referred_by: resolvedReferralId,
-                    referred_by_username: inviterUsername || null,
-                    security_pin: securityPin,
-                    gender: gender,
-                    dob: dob,
-                    active_sessions: deviceId ? [deviceId] : []
-                };
+        sendRegistrationEmailsAction().catch((err) => console.error("Email Error:", err));
+        await refresh(); // the profile did not exist yet when sign-up opened the session
+        router.push(`/dashboard?lang=${lang}`);
+    };
 
-                const { error: profileError } = await supabase
-                    .from('profiles')
-                    .upsert([profileData], { onConflict: 'id' });
-
-                if (profileError) {
-                    console.error("UPSERT ERROR:", profileError);
-                    throw new Error(profileError.message || "Failed to create user profile.");
-                }
-
-                // Send Emails — pass inviterId so the server action can look
-                // up the referrer's email/name and send the third email.
-                const adminEmail = process.env.NEXT_PUBLIC_MASTER_ADMIN_EMAIL || "support@gvcapital.asia";
-                sendRegistrationEmailsAction(adminEmail, email, resolvedReferralId, fullName, null, finalUsername).catch(err => console.error("Email Error:", err));
-
-                // Immediate redirect to dashboard
-                router.push(`/dashboard?lang=${lang}`);
-            }
-
-        } catch (error: any) {
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (busy) return;
+        setTried(true);
+        setProblem(null);
+        if (referral.status === "failed") {
+            setReferral({ status: "checking" });
+            setChecks(checks + 1);
+        }
+        const first = needed.flat()[0];
+        if (first || referral.status !== "found") return document.getElementById(first ?? "referral")?.focus();
+        setBusy(true);
+        try {
+            await register(referral);
+        } catch (error) {
             console.error("REGISTRATION ERROR:", error);
-            setErrorMsg(error.error_description || error.message || "An unexpected error occurred during registration.");
+            setProblem(/already (been )?registered/i.test((error as Error)?.message ?? "") ? "taken" : "failed");
         } finally {
-            setIsLoading(false);
+            setBusy(false);
         }
     };
 
-    return (
-        <div className="min-h-screen bg-[#FAFAF8] flex flex-col items-center p-6 selection:bg-gv-gold selection:text-black">
-            <title>{`Register | GV Capital Trust`}</title>
+    const section = (part: number, Icon: LucideIcon, title: string, fields: React.ReactNode) => (
+        <section className="space-y-3 border-t border-gray-100 pt-3">
+            <h2 className="flex items-center gap-2 font-semibold text-gray-900">
+                <Icon aria-hidden className="h-4 w-4 text-gv-gold" strokeWidth={1.75} />{title}
+                {needed[part].length === 0 && <><CircleCheck aria-hidden className="ml-auto h-4 w-4 text-emerald-700" /><span className="sr-only">{zh ? "：已完成" : ": complete"}</span></>}
+            </h2>
+            {fields}
+        </section>
+    );
 
-            <div className="absolute top-8 right-8">
-                <button
-                    onClick={() => setLang(lang === "en" ? "zh" : "en")}
-                    className="rounded-full border border-white/20 px-4 py-2 text-sm font-semibold text-gray-900/50 hover:bg-gray-100 transition-all uppercase tracking-widest"
-                >
-                    {lang === "en" ? "简体中文" : "English"}
-                </button>
+    const agreementName = zh ? "私人投资协议" : "Private Investment Agreement";
+
+    return (
+        <AuthPage lang={lang} title={zh ? "开设户口" : "Open an account"} below={<>
+            <p>{zh ? "已有户口？" : "Already have an account? "}<Link href={`/login?lang=${lang}`} className="inline-flex min-h-11 items-center font-semibold text-gv-gold hover:underline lg:min-h-8">{zh ? "登入" : "Log in"}</Link></p>
+            <p className="leading-relaxed">{zh ? "注册即表示您同意 GV 资本信托依据《2010 年个人资料保护法令》(PDPA) 使用您的个人资料，以核实身份及管理投资。" : "By registering, you agree that GV Capital Trust may use your personal data to verify your identity and manage your investment, as allowed under the Personal Data Protection Act 2010 (PDPA)."}</p>
+        </>}>
+            <div className="sticky top-2 z-10 flex items-center gap-3 rounded-xl border border-gv-gold/20 bg-[#faf6e8] p-2">
+                <Ring parts={[[done / 3, "stroke-gv-gold"]]} className="h-11 w-11"><span aria-hidden className="font-semibold text-gray-900">{done}/3</span></Ring>
+                <p className="min-w-0">
+                    <span className="block font-semibold text-gray-900">{done === 3 ? (zh ? "可以注册了" : "Ready to register") : zh ? `已完成 ${done} / 3 部分` : `${done} of 3 parts complete`}</span>
+                    {done < 3 && <span className="block">{zh ? "还需要：" : "Still needed: "}{needed.find((part) => part.length > 0)!.map((field) => names[field]).join(zh ? "、" : ", ")}</span>}
+                </p>
             </div>
 
-            <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md py-12">
-                <div className="text-center mb-10">
-                    <Link href={`/?lang=${lang}`} className="inline-flex items-center justify-center mb-6">
-                        <img
-                            src="/logo.png"
-                            alt="GV Capital Trust Logo"
-                            className="h-[80px] w-auto object-contain  drop-shadow-[0_4px_10px_rgba(212,175,55,0.4)]"
-                        />
-                    </Link>
-                    <h1 className="text-3xl md:text-4xl font-black text-gray-900 uppercase tracking-tighter mb-2">{t.title}</h1>
-                    <p className="text-gray-400 font-medium tracking-wide">{t.subtitle}</p>
-                </div>
-
-                {errorMsg && <div className="w-full bg-red-500/20 border border-red-500/50 p-4 rounded-xl text-red-500 text-sm mb-6">{errorMsg}</div>}
-
-                <form onSubmit={handleSubmit} className="w-full space-y-6">
-                    <div className="space-y-2">
-                        <label htmlFor="full_name" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.name}</label>
-                        <input
-                            id="full_name"
-                            name="full_name"
-                            type="text"
-                            required
-                            value={fullName}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFullName(e.target.value)}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-gv-gold/50 transition-all font-medium"
-                            placeholder={t.placeholder_name}
-                        />
+            <form onSubmit={submit} noValidate className="space-y-4 [&_input]:scroll-mt-28">
+                {section(0, UserRound, zh ? "您的资料" : "Your details", <>
+                    <div>
+                        <label htmlFor="fullName">{zh ? "姓名" : "Full name"}</label>
+                        <input id="fullName" type="text" autoComplete="name" value={values.fullName} onChange={set("fullName")} {...about("fullName")} placeholder={zh ? "依身份证或护照姓名" : "Name as per MyKad or passport"} className="mt-1 w-full" />
+                        {errorLine("fullName")}
                     </div>
-
-                    <div className="space-y-2">
-                        <label className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.genderLabel}</label>
-                        <div className="flex gap-4">
-                            <label className={`flex-1 flex items-center justify-center gap-2 border px-4 py-3 rounded-xl cursor-pointer transition-all ${gender === "Male" ? "border-gv-gold bg-gv-gold/10 text-gv-gold" : "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100"}`}>
-                                <input type="radio" name="gender" value="Male" required onChange={(e) => setGender(e.target.value)} className="hidden" />
-                                <span className="font-bold text-sm">{t.male}</span>
-                            </label>
-                            <label className={`flex-1 flex items-center justify-center gap-2 border px-4 py-3 rounded-xl cursor-pointer transition-all ${gender === "Female" ? "border-gv-gold bg-gv-gold/10 text-gv-gold" : "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100"}`}>
-                                <input type="radio" name="gender" value="Female" required onChange={(e) => setGender(e.target.value)} className="hidden" />
-                                <span className="font-bold text-sm">{t.female}</span>
-                            </label>
+                    <fieldset aria-describedby="gender-error">
+                        <legend>{zh ? "性别" : "Gender"}</legend>
+                        <div className="mt-1 grid grid-cols-2 gap-2">
+                            {[["Male", "男"], ["Female", "女"]].map(([value, chinese], i) => (
+                                <label key={value} className={`relative flex min-h-11 cursor-pointer items-center justify-center rounded-lg border has-focus-visible:ring-2 has-focus-visible:ring-gv-gold lg:min-h-9 ${values.gender === value ? "border-gv-gold bg-gv-gold/10 font-semibold text-gv-gold" : "border-gray-300 hover:bg-gray-50"}`}>
+                                    <input id={i === 0 ? "gender" : undefined} type="radio" name="gender" value={value} checked={values.gender === value} onChange={set("gender")} className="sr-only" />
+                                    {zh ? chinese : value}
+                                </label>
+                            ))}
                         </div>
+                        {errorLine("gender")}
+                    </fieldset>
+                    <div>
+                        <label htmlFor="dob">{zh ? "出生日期" : "Date of birth"}</label>
+                        <input id="dob" type="date" autoComplete="bday" value={values.dob} onChange={set("dob")} {...about("dob")} className="mt-1 w-full" />
+                        {errorLine("dob")}
                     </div>
-
-                    <div className="space-y-2">
-                        <label htmlFor="dob" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.dobLabel}</label>
-                        <input
-                            id="dob"
-                            name="dob"
-                            type="date"
-                            required
-                            value={dob}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDob(e.target.value)}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-gv-gold/50 transition-all font-medium [color-scheme:light]"
-                        />
-                    </div>
-
-                    <div className="space-y-2">
-                        <label htmlFor="email" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.emailLabel}</label>
-                        <input
-                            id="email"
-                            name="email"
-                            type="email"
-                            required
-                            value={email}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEmail(e.target.value)}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-gv-gold/50 transition-all font-medium"
-                            placeholder={t.placeholder_email}
-                        />
-                    </div>
-
-                    <div className="space-y-2">
-                        <label htmlFor="password" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.passwordLabel}</label>
-                        <input
-                            id="password"
-                            name="password"
-                            type="password"
-                            required
-                            value={password}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-gv-gold/50 transition-all font-medium"
-                            placeholder={t.placeholder_pass}
-                        />
-                    </div>
-
-                    <div className="space-y-2">
-                        <label htmlFor="confirm_password" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.confirmPasswordLabel}</label>
-                        <input
-                            id="confirm_password"
-                            name="confirm_password"
-                            type="password"
-                            required
-                            value={confirmPassword}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setConfirmPassword(e.target.value)}
-                            className={`w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 transition-all font-medium ${confirmPassword && password !== confirmPassword ? 'border-red-500/50 ring-red-500/20' : 'focus:ring-gv-gold/50'}`}
-                            placeholder={t.placeholder_pass}
-                        />
-                    </div>
-
-
-                    <div className="space-y-2">
-                        <label htmlFor="security_pin" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.securityPinLabel}</label>
-                        <input
-                            id="security_pin"
-                            name="security_pin"
-                            type="password"
-                            required
-                            maxLength={6}
-                            value={securityPin}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSecurityPin(e.target.value.replace(/\D/g, ''))}
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-gv-gold/50 transition-all font-medium"
-                            placeholder={t.securityPinPlaceholder}
-                        />
-                    </div>
-
-                    <div className="space-y-2">
-                        <label htmlFor="referral_code" className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{t.referralLabel}</label>
-                        <input
-                            id="referral_code"
-                            name="referral_code"
-                            type="text"
-                            required
-                            value={referralCode}
-                            readOnly={isRefReadOnly}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setReferralCode(e.target.value)}
-                            className={`w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 transition-all font-medium ${isRefReadOnly ? 'opacity-50 cursor-not-allowed border-gv-gold/30 ring-1 ring-gv-gold/20' : (isReferralValid ? 'focus:ring-emerald-500/50' : 'focus:ring-red-500/50')}`}
-                            placeholder="Code Required"
-                        />
-                        <p className="text-[10px] text-gray-500 font-bold px-1 italic">
-                            {t.referralNote}
-                        </p>
-                        {referralCheckMsg && (
-                            <p className={`text-[10px] font-black uppercase tracking-widest px-1 mt-1 ${isReferralValid ? 'text-emerald-500' : 'text-red-500'}`}>
-                                {referralCheckMsg}
+                    <div>
+                        <label htmlFor="referral">{zh ? "推荐码" : "Referral code"}</label>
+                        <input id="referral" type="text" autoComplete="off" autoCapitalize="none" value={code} readOnly={!!linkCode && code === linkCode && (referral.status === "found" || referral.status === "checking")}
+                            onChange={(e) => { setCode(e.target.value); setReferral({ status: e.target.value.trim() ? "checking" : "empty" }); }} {...about("referral")} className="mt-1 w-full read-only:bg-gray-100" />
+                        {errorLine("referral")}
+                        {!errorOf("referral") && (
+                            <p aria-live="polite" className={`mt-1 flex items-center gap-1 wrap-anywhere ${referral.status === "found" ? "text-emerald-800" : ""}`}>
+                                {referral.status === "found" ? <><CircleCheck aria-hidden className="h-4 w-4 shrink-0" />{zh ? `推荐人：${referral.username}` : `Referred by ${referral.username}`}</>
+                                    : referral.status === "checking" ? (zh ? "检查中…" : "Checking…")
+                                    : zh ? "您需要现有客户的推荐码。" : "You need a referral code from an existing client."}
                             </p>
                         )}
                     </div>
+                </>)}
 
-                    <div className="space-y-4 pt-2">
-                        <label htmlFor="agreement" className="flex items-start gap-3 cursor-pointer group">
-                            <input
-                                id="agreement"
-                                name="agreement"
-                                type="checkbox"
-                                checked={isAgreed}
-                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setIsAgreed(e.target.checked)}
-                                className="mt-1 h-5 w-5 rounded border-gray-200 bg-gray-50 text-gv-gold focus:ring-gv-gold/50"
-                            />
-                            <span className="text-xs text-gray-500 leading-relaxed font-medium">
-                                {t.agreementPrefix}
-                                <button
-                                    type="button"
-                                    onClick={() => setIsModalOpen(true)}
-                                    className="text-gv-gold hover:underline font-bold"
-                                >
-                                    {t.agreementLink}
-                                </button>
-                            </span>
-                        </label>
+                {section(1, Mail, zh ? "登入资料" : "Login details", <>
+                    <div>
+                        <label htmlFor="email">{zh ? "电子邮件地址" : "Email address"}</label>
+                        <input id="email" type="email" autoComplete="username" value={values.email} onChange={set("email")} {...about("email")} placeholder="name@example.com" className="mt-1 w-full" />
+                        {errorLine("email")}
                     </div>
+                    <div>
+                        <PasswordInput id="password" lang={lang} label={zh ? "密码" : "Password"} autoComplete="new-password" value={values.password} onChange={set("password")} {...about("password")} placeholder={zh ? "至少 8 个字符" : "At least 8 characters"} />
+                        {errorLine("password")}
+                    </div>
+                    <div>
+                        <PasswordInput id="confirm" lang={lang} label={zh ? "确认密码" : "Confirm password"} autoComplete="new-password" value={values.confirm} onChange={set("confirm")} {...about("confirm")} />
+                        {errorLine("confirm")}
+                    </div>
+                </>)}
 
-                    <button
-                        type="submit"
-                        disabled={isLoading || !isAgreed || !isReferralValid || isValidatingReferral || password !== confirmPassword || !dob || !fullName}
-                        className="w-full bg-gv-gold text-black font-black text-lg py-5 rounded-2xl hover:bg-gv-gold/90 transition-all shadow-[0_10px_30px_rgba(212,175,55,0.2)] disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-widest flex items-center justify-center gap-2"
-                    >
-                        {isLoading || isValidatingReferral ? <div className="h-5 w-5 border-2 border-black border-t-transparent animate-spin rounded-full"></div> : t.button}
-                    </button>
-                </form>
-
-                <p className="text-center mt-8 text-gray-400 text-sm font-medium">
-                    {t.footer}
-                    <Link href={`/login?lang=${lang}`} className="text-gv-gold hover:underline font-bold ml-1 transition-all">
-                        {t.link}
-                    </Link>
-                </p>
-
-                <p className="mt-10 text-[10px] text-gray-500 text-center leading-relaxed font-bold uppercase tracking-widest">
-                    {t.pdpaNote}
-                </p>
-            </div>
-
-            <GlobalFooter />
-
-            {/* Agreement Modal */}
-            {isModalOpen && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-gray-900/40 backdrop-blur-sm animate-in fade-in duration-300">
-                    <div className="bg-gray-50 border border-gray-200 rounded-[32px] p-8 max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl">
-                        <h2 className="text-2xl font-black text-gray-900 mb-6 uppercase tracking-tighter">{t.modalTitle}</h2>
-                        <div className="overflow-y-auto pr-4 text-gray-500 text-sm leading-relaxed mb-6 font-medium whitespace-pre-line">
-                            {t.agreementBody}
-                        </div>
-                        <div className="flex gap-4 pt-4 mt-auto">
-                            <button
-                                onClick={() => { setIsAgreed(false); setIsModalOpen(false); }}
-                                className="flex-1 py-4 text-gray-400 font-bold hover:text-gray-900 transition-colors uppercase tracking-widest text-xs"
-                            >
-                                {t.modalReject}
-                            </button>
-                            <button
-                                onClick={() => { setIsAgreed(true); setIsModalOpen(false); }}
-                                className="flex-1 bg-gv-gold text-black font-black py-4 rounded-xl shadow-[0_10px_30px_rgba(212,175,55,0.2)] uppercase tracking-widest text-xs"
-                            >
-                                {t.modalAgree}
+                {section(2, Lock, zh ? "安全与协议" : "Security and agreement", <>
+                    <div>
+                        <label htmlFor="pin">{zh ? "6 位数安全密码 (PIN)，每次提款均须输入" : "6-digit PIN, needed for every withdrawal"}</label>
+                        <div className="mt-1 flex items-center gap-1">
+                            <div className="relative grid flex-1 grid-cols-6 gap-1.5 rounded-lg has-focus-visible:ring-2 has-focus-visible:ring-gv-gold has-focus-visible:ring-offset-2">
+                                {Array.from({ length: 6 }, (_, i) => (
+                                    <span key={i} aria-hidden className={`flex h-11 items-center justify-center rounded-lg border text-sm font-semibold text-gray-900 lg:h-9 ${i === values.pin.length ? "border-gv-gold" : "border-gray-300"}`}>{values.pin[i] && (pinShown ? values.pin[i] : "•")}</span>
+                                ))}
+                                {/* One real box over the six drawn ones. */}
+                                <input id="pin" type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={values.pin} onChange={(e) => setValues({ ...values, pin: e.target.value.replace(/\D/g, "") })} {...about("pin")} className="absolute inset-0 h-full! w-full cursor-text opacity-0" />
+                            </div>
+                            <button type="button" aria-pressed={pinShown} aria-label={zh ? "显示安全密码" : "Show PIN"} onClick={() => setPinShown(!pinShown)} className="flex h-11 w-11 shrink-0 items-center justify-center hover:text-gv-gold lg:h-9">
+                                {pinShown ? <EyeOff aria-hidden className="h-4 w-4" /> : <Eye aria-hidden className="h-4 w-4" />}
                             </button>
                         </div>
+                        {errorLine("pin")}
                     </div>
-                </div>
+                    <div>
+                        <div className="flex items-start gap-2">
+                            <input id="agreement" type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} {...about("agreement")} className="mt-0.5 h-5 w-5 shrink-0 accent-gv-gold" />
+                            <p className="leading-6"><label htmlFor="agreement" className="cursor-pointer">{zh ? "我同意" : "I agree to the "}</label><button type="button" onClick={() => setReading(true)} className="text-left font-semibold text-gv-gold underline">{agreementName}</button></p>
+                        </div>
+                        {errorLine("agreement")}
+                    </div>
+                </>)}
+
+                <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800 empty:hidden">
+                    {problem === "taken" ? (zh ? "此电子邮件地址已有户口，请登入。" : "This email address already has an account. Please log in.")
+                        : problem && (zh ? "注册未完成，请重试。" : "Registration was not completed. Please try again.")}
+                </p>
+                <button type="submit" disabled={busy} className={authButton}>
+                    {busy && <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />}{busy ? (zh ? "注册中…" : "Registering…") : (zh ? "注册" : "Register")}
+                </button>
+            </form>
+
+            {reading && (
+                <Dialog label={agreementName} onClose={() => setReading(false)}>
+                    <div className="flex max-h-full w-full max-w-2xl flex-col gap-3 rounded-2xl bg-white p-4 text-xs text-gray-600">
+                        <h2 className="text-sm font-semibold text-gray-900">{agreementName}</h2>
+                        <div tabIndex={0} className="min-h-0 overflow-y-auto whitespace-pre-line leading-relaxed">{AGREEMENT[lang]}</div>
+                        <div className="flex gap-2">
+                            <button type="button" onClick={() => { setAgreed(false); setReading(false); }} className="nav-press min-h-11 flex-1 rounded-lg border border-gray-300 font-semibold text-gray-700 hover:bg-gray-50 lg:min-h-9">{zh ? "我不同意" : "I do not agree"}</button>
+                            <button type="button" onClick={() => { setAgreed(true); setReading(false); }} className="nav-press min-h-11 flex-1 rounded-lg bg-gv-gold font-semibold text-white hover:bg-gv-gold/90 lg:min-h-9">{zh ? "我同意" : "I agree"}</button>
+                        </div>
+                    </div>
+                </Dialog>
             )}
-        </div>
+        </AuthPage>
     );
 }

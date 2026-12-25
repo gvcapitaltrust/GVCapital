@@ -2,14 +2,13 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import { fetchAll } from "@/lib/fetchAll";
+import { balancesOf, balanceSheetOf, incomeOf, inPeriod, type BookAccount, type BookBalance, type Period } from "@/lib/books";
+import { isCapitalWithdrawal, isEarning, withdrawalBreakdown } from "@/lib/ledger";
+import { inLang, notify } from "@/components/Feedback";
 
 // ─── Chart of Accounts ───────────────────────────────────────────────────────
-export interface Account {
-    code: string;
-    name: string;
-    type: "Asset" | "Liability" | "Equity" | "Revenue" | "Expense";
-    normalBalance: "Debit" | "Credit";
-}
+export type Account = BookAccount;
 
 export const CHART_OF_ACCOUNTS: Account[] = [
     // Assets (1000s)
@@ -45,9 +44,6 @@ export const CHART_OF_ACCOUNTS: Account[] = [
     { code: "5320", name: "Other Investment Losses", type: "Expense", normalBalance: "Debit" },
 ];
 
-export const getAccount = (code: string): Account =>
-    CHART_OF_ACCOUNTS.find(a => a.code === code) || { code, name: "Unknown", type: "Asset", normalBalance: "Debit" };
-
 // ─── Journal Entry Types ─────────────────────────────────────────────────────
 export interface JournalLine {
     accountCode: string;
@@ -72,18 +68,8 @@ export interface JournalEntry {
     metadata?: any;
 }
 
-export interface AccountBalance {
-    account: Account;
-    totalDebit: number;
-    totalCredit: number;
-    balance: number;
-}
-
-export interface PeriodFilter {
-    startDate: Date | null;
-    endDate: Date | null;
-    label: string;
-}
+export type AccountBalance = BookBalance;
+export type PeriodFilter = Period;
 
 export type FundTransaction = {
     id: string;
@@ -112,11 +98,15 @@ export interface InvestmentAccountSummary {
 // ─── Context Type ────────────────────────────────────────────────────────────
 interface AccountingContextType {
     journalEntries: JournalEntry[];
+    /** Every entry, whichever period is chosen; balances brought forward need the earlier ones. */
+    everyEntry: JournalEntry[];
+    /** Every transaction with its client's profile, oldest first. */
+    transactions: any[];
     chartOfAccounts: Account[];
     trialBalance: AccountBalance[];
-    profitAndLoss: { revenue: AccountBalance[]; expenses: AccountBalance[]; netIncome: number };
-    balanceSheet: { assets: AccountBalance[]; liabilities: AccountBalance[]; equity: AccountBalance[]; totalAssets: number; totalLiabilitiesEquity: number };
-    cashFlowStatement: { operating: number; financing: number; netCashFlow: number; details: { label: string; amount: number }[] };
+    profitAndLoss: ReturnType<typeof incomeOf>;
+    balanceSheet: ReturnType<typeof balanceSheetOf>;
+    cashFlowStatement: { operating: number; investing: number; financing: number; netCashFlow: number; details: { label: string; amount: number }[] };
     users: any[];
     fundAccounts: { name: string; totalAUM: number; userCount: number; users: any[] }[];
     unallocatedUsers: any[];
@@ -127,8 +117,6 @@ interface AccountingContextType {
     forexSpread: number;
     period: PeriodFilter;
     setPeriod: (p: PeriodFilter) => void;
-    getJournalEntriesForUser: (userId: string) => JournalEntry[];
-    getJournalEntriesForAccount: (accountCode: string) => JournalEntry[];
     recordFundTransaction: (tx: Omit<FundTransaction, "id" | "created_at">) => Promise<boolean>;
     updateUserFund: (userId: string, fundName: string | null) => Promise<boolean>;
     distributeFundProfits: (fundType: string, amount: number) => Promise<boolean>;
@@ -148,35 +136,30 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
     const [period, setPeriod] = useState<PeriodFilter>({ startDate: null, endDate: null, label: "All Time" });
 
     // ── Data Fetch ───────────────────────────────────────────────────────────
+    // The page stays on screen while saved changes are read back; only the first load shows a skeleton.
     const fetchData = useCallback(async () => {
-        setLoading(true);
         try {
-            const [txRes, profRes, fundRes] = await Promise.all([
-                supabase.from("transactions").select("*, profiles(*)").order("created_at", { ascending: true }),
-                supabase.from("profiles").select("*").order("created_at", { ascending: false }),
-                supabase.from("fund_transactions").select("*").order("created_at", { ascending: true }),
+            const [txs, profiles, fundTxs, { data: settings, error: settingsError }] = await Promise.all([
+                fetchAll<any>((from, to) => supabase.from("transactions").select("*")
+                    .order("created_at", { ascending: true }).order("id").range(from, to)),
+                fetchAll<any>((from, to) => supabase.from("profiles").select("*")
+                    .order("created_at", { ascending: false }).order("id").range(from, to)),
+                fetchAll<FundTransaction>((from, to) => supabase.from("fund_transactions").select("*")
+                    .order("created_at", { ascending: true }).order("id").range(from, to)),
+                supabase.from("platform_settings").select("key, value").in("key", ["usd_to_myr_rate", "forex_spread_rm"]),
             ]);
-            
-            const { data: fRate } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'usd_to_myr_rate')
-                .single();
-            if (fRate) setForexRate(Number(fRate.value || 4.0));
+            if (settingsError) throw settingsError;
+            const setting = (key: string) => settings?.find((row) => row.key === key)?.value;
+            setForexRate(Number(setting("usd_to_myr_rate")) || 4.4);
+            setForexSpread(Number(setting("forex_spread_rm") ?? 0.20));
 
-            const { data: fSpread } = await supabase
-                .from('platform_settings')
-                .select('value')
-                .eq('key', 'forex_spread_rm')
-                .maybeSingle();
-            if (fSpread) setForexSpread(Number(fSpread.value || 0.20));
-
-            if (txRes.data) setRawTransactions(txRes.data);
-            if (profRes.data) setRawProfiles(profRes.data);
-            if (fundRes.data) setRawFundTransactions(fundRes.data as FundTransaction[]);
-            if (fundRes.error) console.warn("[ACCOUNTING] fund_transactions table not found — run the SQL migration.");
+            const profileById = new Map(profiles.map((p) => [p.id, p]));
+            setRawTransactions(txs.map((tx) => ({ ...tx, profiles: profileById.get(tx.user_id) ?? null })));
+            setRawProfiles(profiles);
+            setRawFundTransactions(fundTxs);
         } catch (err) {
             console.error("[ACCOUNTING] Fetch error:", err);
+            notify(inLang("Could not load accounting data. Refresh the page to try again.", "无法加载会计数据，请刷新页面重试。"));
         } finally {
             setLoading(false);
         }
@@ -191,15 +174,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
         const depRate = marketRate + forexSpread;
         const wdlRate = marketRate - forexSpread;
 
-        const filteredTx = rawTransactions.filter(tx => {
-            if (!period.startDate && !period.endDate) return true;
-            const txDate = new Date(tx.created_at);
-            if (period.startDate && txDate < period.startDate) return false;
-            if (period.endDate && txDate > period.endDate) return false;
-            return true;
-        });
-
-        filteredTx.forEach(tx => {
+        rawTransactions.forEach(tx => {
             const type = (tx.type || "").toLowerCase();
             const status = tx.status || "";
             const amountUSD = Math.abs(Number(tx.original_currency_amount ?? (Number(tx.amount || 0) / forexRate)));
@@ -208,11 +183,15 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             const refId = tx.ref_id || tx.id?.substring(0, 8) || "";
             const date = tx.created_at;
             const category = (tx.metadata?.adjustment_category || "").toLowerCase();
+            const isDecrease = tx.metadata?.adjustment_type === "Decrease";
 
             if (amountUSD === 0) return;
 
             // ── DEPOSIT ──────────────────────────────────────────────────
-            if (type === "deposit") {
+            // Older versions saved dividends as deposits; the client's balance counts them as dividends.
+            const earning = isEarning(tx);
+            const bonus = earning && (type === "bonus" || category === "bonus");
+            if (type === "deposit" && !earning) {
                 if (status === "Pending") {
                     entries.push({
                         id: `${tx.id}-pending`,
@@ -258,32 +237,56 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
                         totalCredit: amountUSD + depositSpreadUSD,
                         metadata: tx.metadata,
                     });
-                } else if (status === "Rejected") {
+                }
+                // Rejected deposits: no entry. The pending one is no longer generated either.
+            }
+
+            // ── WITHDRAWAL ───────────────────────────────────────────────
+            if (type === "withdrawal") {
+                const { penaltyUSD, netUSD: payoutUSD } = withdrawalBreakdown(tx, marketRate);
+                const isDividendPayout = !isCapitalWithdrawal(tx);
+
+                // Money removed by an admin adjustment
+                if (status === "Approved" && isDecrease && isDividendPayout) {
                     entries.push({
-                        id: `${tx.id}-rejected`,
+                        id: `${tx.id}-adjustment`,
                         date,
                         refId,
-                        description: `Deposit rejected — ${userName}`,
-                        type: "Deposit (Rejected)",
+                        description: `Dividends reduced by adjustment — ${userName}`,
+                        type: "Dividend",
                         userId: tx.user_id,
                         userName,
                         userEmail,
                         principalAmount: amountUSD,
                         lines: [
-                            { accountCode: "2300", accountName: "Pending Deposits (Unverified)", debit: amountUSD, credit: 0 },
-                            { accountCode: "1200", accountName: "Accounts Receivable", debit: 0, credit: amountUSD },
+                            { accountCode: "2100", accountName: "Dividends Payable", debit: amountUSD, credit: 0 },
+                            { accountCode: "5000", accountName: "Dividend Distributions", debit: 0, credit: amountUSD },
+                        ],
+                        totalDebit: amountUSD,
+                        totalCredit: amountUSD,
+                        metadata: tx.metadata,
+                    });
+                } else if (status === "Approved" && isDecrease) {
+                    entries.push({
+                        id: `${tx.id}-adjustment`,
+                        date,
+                        refId,
+                        description: `Capital reduced by adjustment — ${userName}`,
+                        type: "Capital Adjustment",
+                        userId: tx.user_id,
+                        userName,
+                        userEmail,
+                        principalAmount: amountUSD,
+                        lines: [
+                            { accountCode: "2000", accountName: "Client Deposits Payable", debit: amountUSD, credit: 0 },
+                            { accountCode: "1000", accountName: "Cash & Bank (USD)", debit: 0, credit: amountUSD },
                         ],
                         totalDebit: amountUSD,
                         totalCredit: amountUSD,
                         metadata: tx.metadata,
                     });
                 }
-            }
 
-            // ── WITHDRAWAL ───────────────────────────────────────────────
-            if (type === "withdrawal") {
-                const penaltyUSD = Number(tx.metadata?.penalty_amount_usd || 0);
-                const payoutUSD = Number(tx.metadata?.final_payout_usd || amountUSD);
                 // Withdrawal spread: client gets wdlRate (e.g. 3.8), market is marketRate (e.g. 4.0)
                 // Profit per USD = RM 0.20. Market value in USD = 0.20 / marketRate
                 const spreadInRMPerUSD = Math.max(0, marketRate - wdlRate);
@@ -302,7 +305,9 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
                         userEmail,
                         principalAmount: amountUSD,
                         lines: [
-                            { accountCode: "2000", accountName: "Client Deposits Payable", debit: amountUSD, credit: 0 },
+                            isDividendPayout
+                                ? { accountCode: "2100", accountName: "Dividends Payable", debit: amountUSD, credit: 0 }
+                                : { accountCode: "2000", accountName: "Client Deposits Payable", debit: amountUSD, credit: 0 },
                             { accountCode: "2200", accountName: "Withdrawals Payable", debit: 0, credit: amountUSD },
                         ],
                         totalDebit: amountUSD,
@@ -349,7 +354,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             }
 
             // ── DIVIDEND ─────────────────────────────────────────────────
-            if (type === "dividend" || (type === "adjustment" && category === "dividend")) {
+            if (earning && !bonus) {
                 if (["Approved", "Completed"].includes(status)) {
                     entries.push({
                         id: `${tx.id}-dividend`,
@@ -362,8 +367,8 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
                         userEmail,
                         principalAmount: amountUSD,
                         lines: [
-                            { accountCode: "5000", accountName: "Dividend Distributions", debit: amountUSD, credit: 0 },
-                            { accountCode: "2100", accountName: "Dividends Payable", debit: 0, credit: amountUSD },
+                            { accountCode: "5000", accountName: "Dividend Distributions", debit: isDecrease ? 0 : amountUSD, credit: isDecrease ? amountUSD : 0 },
+                            { accountCode: "2100", accountName: "Dividends Payable", debit: isDecrease ? amountUSD : 0, credit: isDecrease ? 0 : amountUSD },
                         ],
                         totalDebit: amountUSD,
                         totalCredit: amountUSD,
@@ -373,7 +378,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             }
 
             // ── BONUS ────────────────────────────────────────────────────
-            if (type === "bonus" || (type === "adjustment" && category === "bonus")) {
+            if (bonus) {
                 if (["Approved", "Completed"].includes(status)) {
                     entries.push({
                         id: `${tx.id}-bonus`,
@@ -386,8 +391,8 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
                         userEmail,
                         principalAmount: amountUSD,
                         lines: [
-                            { accountCode: "5100", accountName: "Bonus Distributions", debit: amountUSD, credit: 0 },
-                            { accountCode: "2100", accountName: "Dividends Payable", debit: 0, credit: amountUSD },
+                            { accountCode: "5100", accountName: "Bonus Distributions", debit: isDecrease ? 0 : amountUSD, credit: isDecrease ? amountUSD : 0 },
+                            { accountCode: "2100", accountName: "Dividends Payable", debit: isDecrease ? amountUSD : 0, credit: isDecrease ? 0 : amountUSD },
                         ],
                         totalDebit: amountUSD,
                         totalCredit: amountUSD,
@@ -422,7 +427,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
         });
 
         return entries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [rawTransactions, forexRate, forexSpread, period]);
+    }, [rawTransactions, forexRate, forexSpread]);
 
     // ── Fund Transaction Journal Entries ──────────────────────────────────
     const fundJournalEntries = useMemo<JournalEntry[]>(() => {
@@ -432,13 +437,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             other: { code: "1320", name: "Other Investment Accounts", gainCode: "4320", gainName: "Other Investment Gains", lossCode: "5320", lossName: "Other Investment Losses" },
         };
         const entries: JournalEntry[] = [];
-        rawFundTransactions.filter(ft => {
-            if (!period.startDate && !period.endDate) return true;
-            const d = new Date(ft.created_at);
-            if (period.startDate && d < period.startDate) return false;
-            if (period.endDate && d > period.endDate) return false;
-            return true;
-        }).forEach(ft => {
+        rawFundTransactions.forEach(ft => {
             const acc = FUND_ACCOUNT_MAP[ft.fund_type] || FUND_ACCOUNT_MAP.other;
             const amt = Number(ft.amount_usd);
             const desc = ft.description || `${ft.transaction_type} — ${ft.fund_type}`;
@@ -472,98 +471,56 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             }
         });
         return entries;
-    }, [rawFundTransactions, period]);
+    }, [rawFundTransactions]);
 
     // ── Merge all journal entries ─────────────────────────────────────────
-    const allJournalEntries = useMemo(() => {
+    const everyEntry = useMemo(() => {
         return [...journalEntries, ...fundJournalEntries].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     }, [journalEntries, fundJournalEntries]);
+    const allJournalEntries = useMemo(() => everyEntry.filter((e) => inPeriod(e, period)), [everyEntry, period]);
 
-    // ── Trial Balance ────────────────────────────────────────────────────
-    const trialBalance = useMemo<AccountBalance[]>(() => {
-        const balances: Record<string, { totalDebit: number; totalCredit: number }> = {};
-        CHART_OF_ACCOUNTS.forEach(a => { balances[a.code] = { totalDebit: 0, totalCredit: 0 }; });
-
-        allJournalEntries.forEach(entry => {
-            entry.lines.forEach(line => {
-                if (!balances[line.accountCode]) balances[line.accountCode] = { totalDebit: 0, totalCredit: 0 };
-                balances[line.accountCode].totalDebit += line.debit;
-                balances[line.accountCode].totalCredit += line.credit;
-            });
-        });
-
-        return CHART_OF_ACCOUNTS.map(account => {
-            const b = balances[account.code];
-            const balance = account.normalBalance === "Debit"
-                ? b.totalDebit - b.totalCredit
-                : b.totalCredit - b.totalDebit;
-            return { account, totalDebit: b.totalDebit, totalCredit: b.totalCredit, balance };
-        }).filter(ab => ab.totalDebit > 0 || ab.totalCredit > 0 || ab.balance !== 0);
-    }, [allJournalEntries]);
-
-    // ── Profit & Loss ────────────────────────────────────────────────────
-    const profitAndLoss = useMemo(() => {
-        const revenue = trialBalance.filter(ab => ab.account.type === "Revenue");
-        const expenses = trialBalance.filter(ab => ab.account.type === "Expense");
-        const totalRevenue = revenue.reduce((s, ab) => s + ab.balance, 0);
-        const totalExpenses = expenses.reduce((s, ab) => s + ab.balance, 0);
-        return { revenue, expenses, netIncome: totalRevenue - totalExpenses };
-    }, [trialBalance]);
-
-    // ── Balance Sheet ────────────────────────────────────────────────────
-    const balanceSheet = useMemo(() => {
-        const assets = trialBalance.filter(ab => ab.account.type === "Asset");
-        const liabilities = trialBalance.filter(ab => ab.account.type === "Liability");
-        const equity = trialBalance.filter(ab => ab.account.type === "Equity");
-        const totalAssets = assets.reduce((s, ab) => s + ab.balance, 0);
-        const totalLiabilities = liabilities.reduce((s, ab) => s + ab.balance, 0);
-        const totalEquity = equity.reduce((s, ab) => s + ab.balance, 0);
-        return {
-            assets,
-            liabilities,
-            equity,
-            totalAssets,
-            totalLiabilitiesEquity: totalLiabilities + totalEquity + profitAndLoss.netIncome,
-        };
-    }, [trialBalance, profitAndLoss]);
+    // ── Trial Balance, Profit & Loss, Balance Sheet ──────────────────────
+    const trialBalance = useMemo(() => balancesOf(CHART_OF_ACCOUNTS, allJournalEntries), [allJournalEntries]);
+    const profitAndLoss = useMemo(() => incomeOf(trialBalance), [trialBalance]);
+    const balanceSheet = useMemo(() => balanceSheetOf(CHART_OF_ACCOUNTS, everyEntry, period), [everyEntry, period]);
 
     // ── Cash Flow Statement ──────────────────────────────────────────────
     const cashFlowStatement = useMemo(() => {
-        const details: { label: string; amount: number }[] = [];
-        let operating = 0;
-        let financing = 0;
-
-        journalEntries.forEach(entry => {
-            const t = entry.type.toLowerCase();
-            if (t.includes("dividend") || t.includes("bonus")) {
-                operating -= entry.totalDebit;
-            }
-            if (t.includes("penalty")) {
-                operating += entry.totalCredit;
-            }
-            if (t.includes("deposit") && t.includes("approved")) {
-                financing += entry.totalDebit;
-            }
-            if (t.includes("withdrawal") && (t.includes("completed") || t.includes("release"))) {
-                financing -= entry.totalDebit;
-            }
+        // Only entries that move cash count, so the total equals the change in account 1000.
+        const flow = { deposits: 0, withdrawals: 0, dividends: 0, funds: 0 };
+        allJournalEntries.forEach(entry => {
+            const cash = entry.lines
+                .filter(l => l.accountCode === "1000")
+                .reduce((sum, l) => sum + l.debit - l.credit, 0);
+            if (entry.id.startsWith("fund-")) flow.funds += cash;
+            else if (entry.type === "Deposit (Approved)") flow.deposits += cash;
+            else if (entry.metadata?.withdrawal_source === "Dividends") flow.dividends += cash;
+            else flow.withdrawals += cash;
         });
 
-        details.push({ label: "Dividends & Bonuses Paid", amount: operating });
-        details.push({ label: "Client Deposits Received", amount: financing > 0 ? financing : 0 });
-        details.push({ label: "Client Withdrawals Paid", amount: financing < 0 ? financing : 0 });
-
-        return { operating, financing, netCashFlow: operating + financing, details };
-    }, [journalEntries]);
+        const operating = flow.dividends;
+        const investing = flow.funds;
+        const financing = flow.deposits + flow.withdrawals;
+        return {
+            operating,
+            investing,
+            financing,
+            netCashFlow: operating + investing + financing,
+            details: [
+                { label: "Client deposits received", amount: flow.deposits },
+                { label: "Client withdrawals paid", amount: flow.withdrawals },
+            ],
+        };
+    }, [allJournalEntries]);
 
     // ── Users (enriched with accounting data) ────────────────────────────
     const users = useMemo(() => {
         return rawProfiles.map(p => {
             const userEntries = allJournalEntries.filter(e => e.userId === p.id);
-            const totalDeposits = userEntries.filter(e => e.type.includes("Deposit") && e.type.includes("Approved")).reduce((s, e) => s + e.totalDebit, 0);
-            const totalWithdrawals = userEntries.filter(e => e.type.includes("Withdrawal")).reduce((s, e) => s + e.totalDebit, 0);
-            const totalDividends = userEntries.filter(e => e.type === "Dividend").reduce((s, e) => s + e.totalDebit, 0);
-            const totalBonuses = userEntries.filter(e => e.type === "Bonus").reduce((s, e) => s + e.totalDebit, 0);
+            const totalDeposits = userEntries.filter(e => e.type === "Deposit (Approved)").reduce((s, e) => s + e.principalAmount, 0);
+            const totalWithdrawals = userEntries.filter(e => e.type === "Withdrawal (Payout)").reduce((s, e) => s + e.principalAmount, 0);
+            const totalDividends = userEntries.filter(e => e.type === "Dividend").reduce((s, e) => s + (e.metadata?.adjustment_type === "Decrease" ? -1 : 1) * e.principalAmount, 0);
+            const totalBonuses = userEntries.filter(e => e.type === "Bonus").reduce((s, e) => s + (e.metadata?.adjustment_type === "Decrease" ? -1 : 1) * e.principalAmount, 0);
             return {
                 ...p,
                 accounting: { totalDeposits, totalWithdrawals, totalDividends, totalBonuses, entryCount: userEntries.length },
@@ -577,9 +534,9 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
         const unalloc: any[] = [];
 
         users.forEach(u => {
-            if (u.portfolio_platform_name) {
-                if (!fundMap[u.portfolio_platform_name]) fundMap[u.portfolio_platform_name] = [];
-                fundMap[u.portfolio_platform_name].push(u);
+            if (u.dividend_fund) {
+                if (!fundMap[u.dividend_fund]) fundMap[u.dividend_fund] = [];
+                fundMap[u.dividend_fund].push(u);
             } else if ((u.balance_usd || 0) > 0) {
                 unalloc.push(u);
             }
@@ -595,15 +552,6 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
         return { fundAccounts: funds, unallocatedUsers: unalloc };
     }, [users]);
 
-    // ── Helpers ──────────────────────────────────────────────────────────
-    const getJournalEntriesForUser = useCallback((userId: string) => {
-        return allJournalEntries.filter(e => e.userId === userId);
-    }, [allJournalEntries]);
-
-    const getJournalEntriesForAccount = useCallback((accountCode: string) => {
-        return allJournalEntries.filter(e => e.lines.some(l => l.accountCode === accountCode));
-    }, [allJournalEntries]);
-
 
     // ── Investment Account Summaries ──────────────────────────────────────
     const investmentSummary = useMemo<InvestmentAccountSummary[]>(() => {
@@ -616,7 +564,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             const totalAllocated = txs.filter(ft => ft.transaction_type === "allocation").reduce((s, ft) => s + Number(ft.amount_usd), 0);
             const totalReturns = txs.filter(ft => ft.transaction_type === "return").reduce((s, ft) => s + Number(ft.amount_usd), 0);
             const totalLosses = txs.filter(ft => ft.transaction_type === "loss").reduce((s, ft) => s + Number(ft.amount_usd), 0);
-            const totalWithdrawn = txs.filter(ft => ft.transaction_type === "withdrawal").reduce((s, ft) => s + Number(ft.amount_usd), 0);
+            const totalWithdrawn = txs.filter(ft => ft.transaction_type === "withdrawal" || ft.transaction_type === "distribution").reduce((s, ft) => s + Number(ft.amount_usd), 0);
             // Reallocations: subtract from source
             const reallocOut = txs.filter(ft => ft.transaction_type === "reallocation").reduce((s, ft) => s + Number(ft.amount_usd), 0);
             const reallocIn = rawFundTransactions.filter(ft => ft.transaction_type === "reallocation" && ft.target_fund_type === t).reduce((s, ft) => s + Number(ft.amount_usd), 0);
@@ -644,7 +592,7 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
 
     const updateUserFund = useCallback(async (userId: string, fundName: string | null) => {
         try {
-            const { error } = await supabase.from("profiles").update({ portfolio_platform_name: fundName }).eq("id", userId);
+            const { error } = await supabase.from("profiles").update({ dividend_fund: fundName }).eq("id", userId);
             if (error) throw error;
             await fetchData();
             return true;
@@ -655,55 +603,21 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
     }, [fetchData]);
 
     const distributeFundProfits = useCallback(async (fundType: string, totalAmount: number) => {
-        try {
-            if (totalAmount <= 0) return false;
-
-            // 1. Find users in this fund
-            const fundLabels: Record<string, string> = { forex: "Forex Trading", stock: "Stock Trading", other: "Other Investments" };
-            const label = fundLabels[fundType] || fundType;
-            const targetUsers = users.filter(u => u.portfolio_platform_name === label);
-            if (targetUsers.length === 0) return false;
-
-            const totalAUM = targetUsers.reduce((s, u) => s + (u.balance_usd || 0), 0);
-            if (totalAUM <= 0) return false;
-
-            // 2. Insert fund withdrawal for distribution
-            const { error: fundErr } = await supabase.from("fund_transactions").insert([{
-                fund_type: fundType as any,
-                transaction_type: "distribution" as any,
-                amount_usd: totalAmount,
-                description: `Profit distribution to ${targetUsers.length} investors`
-            }]);
-            if (fundErr) throw fundErr;
-
-            // 3. Batch insert dividends for users
-            const dividends = targetUsers.map(u => {
-                const share = ((u.balance_usd || 0) / totalAUM) * totalAmount;
-                return {
-                    user_id: u.id,
-                    amount_usd: share,
-                    type: "dividend",
-                    status: "completed",
-                    description: `Profit distribution: ${label}`
-                };
-            }).filter(d => d.amount_usd > 0.01);
-
-            if (dividends.length > 0) {
-                const { error: txErr } = await supabase.from("transactions").insert(dividends);
-                if (txErr) throw txErr;
-            }
-
-            await fetchData();
-            return true;
-        } catch (err) {
-            console.error("[ACCOUNTING] Error distributing profits:", err);
+        // The fund record and every client's dividend are saved together or not at all.
+        const { error } = await supabase.rpc("admin_distribute_fund", { p_fund_type: fundType, p_amount: totalAmount });
+        if (error) {
+            notify(error.message);
             return false;
         }
-    }, [users, fetchData]);
+        await fetchData();
+        return true;
+    }, [fetchData]);
 
     return (
         <AccountingContext.Provider value={{
             journalEntries: allJournalEntries,
+            everyEntry,
+            transactions: rawTransactions,
             chartOfAccounts: CHART_OF_ACCOUNTS,
             trialBalance,
             profitAndLoss,
@@ -719,8 +633,6 @@ export function AccountingProvider({ children }: { children: React.ReactNode }) 
             forexSpread,
             period,
             setPeriod,
-            getJournalEntriesForUser,
-            getJournalEntriesForAccount,
             recordFundTransaction,
             updateUserFund,
             distributeFundProfits,

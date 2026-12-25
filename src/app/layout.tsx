@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     default: "GV Capital Trust",
     template: "%s | GV Capital Trust",
   },
-  description: "Secure private investment platform providing trustworthy wealth management solutions in Malaysia.",
+  description: "Private investment company. Check your balance, dividends and statements online.",
   icons: {
     icon: "/logo2.png",
     shortcut: "/logo2.png",
@@ -27,6 +27,7 @@ export const metadata: Metadata = {
 
 import { AuthProvider } from "@/providers/AuthProvider";
 import { SettingsProvider } from "@/providers/SettingsProvider";
+import { FeedbackHost } from "@/components/Feedback";
 
 export default function RootLayout({
   children,
@@ -43,6 +44,7 @@ export default function RootLayout({
             {children}
           </AuthProvider>
         </SettingsProvider>
+        <FeedbackHost />
       </body>
     </html>
   );

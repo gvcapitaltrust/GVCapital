@@ -5,11 +5,7 @@ interface PageProps {
 }
 
 export default async function PortfolioPage({ searchParams }: PageProps) {
-    const { lang = "en" } = await searchParams;
+    const lang = (await searchParams).lang === "zh" ? "zh" : "en";
 
-    return (
-        <div className="p-4 md:p-8">
-            <PortfolioClient lang={lang} />
-        </div>
-    );
+    return <PortfolioClient lang={lang} />;
 }

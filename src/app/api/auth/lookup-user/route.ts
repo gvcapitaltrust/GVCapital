@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     const { data, error } = await admin
         .from('profiles')
         .select('id, username')
-        .ilike('username', username)
+        .ilike('username', username.replace(/[\\%_]/g, '\\$&')) // no wildcards: exact name only
         .maybeSingle();
 
     if (error) {

@@ -1,17 +1,11 @@
 import UserPortfolioClient from "./UserPortfolioClient";
 
 interface PageProps {
-    params: Promise<{ id: string }>;
     searchParams: Promise<{ lang?: "en" | "zh" }>;
 }
 
-export default async function UserPortfolioPage({ params, searchParams }: PageProps) {
-    const { id } = await params;
-    const { lang = "en" } = await searchParams;
+export default async function UserPortfolioPage({ searchParams }: PageProps) {
+    const lang = (await searchParams).lang === "zh" ? "zh" : "en";
 
-    return (
-        <div className="p-4 md:p-8">
-            <UserPortfolioClient lang={lang} />
-        </div>
-    );
+    return <UserPortfolioClient lang={lang} />;
 }

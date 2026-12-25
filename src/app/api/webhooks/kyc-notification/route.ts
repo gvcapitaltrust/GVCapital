@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendEmail } from '@/lib/email';
+import { esc, sendEmail } from '@/lib/email';
 
 export async function POST(req: NextRequest) {
     try {
@@ -18,11 +18,11 @@ export async function POST(req: NextRequest) {
         // 3. Send the Email via SMTP
         const result = await sendEmail({
             to: 'support@gvcapital.asia',
-            subject: `🔔 KYC Alert: Step 3 Completed`,
+            subject: `KYC Submitted`,
             content: `
-                <h3>KYC Update</h3>
-                <p><strong>Email:</strong> ${email}</p>
-                <p><strong>User ID:</strong> ${userId}</p>
+                <h3>KYC submitted</h3>
+                <p><strong>Email:</strong> ${esc(String(email))}</p>
+                <p><strong>Client ID:</strong> ${esc(String(userId))}</p>
             `,
         });
 

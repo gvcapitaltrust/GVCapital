@@ -1,246 +1,196 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, Inbox, Medal, Search, Trophy, Users } from "lucide-react";
+import { usd } from "@/app/admin/users/BalanceBar";
+import Ring from "@/app/admin/users/Ring";
+import Dialog from "@/components/Dialog";
+import IconButton from "@/components/IconButton";
+import InfoTip from "@/components/InfoTip";
+import PageSkeleton from "@/components/PageSkeleton";
+import { usePaged } from "@/components/Pager";
+import { useIsWide } from "@/components/ReviewLayout";
+import { rankReferrers, type Referrer } from "@/lib/referrals";
+import { SHARES } from "@/lib/shareColours";
 import { useAdmin } from "@/providers/AdminProvider";
-import { useSettings } from "@/providers/SettingsProvider";
-import { supabase } from "@/lib/supabaseClient";
-import { ArrowLeft } from "lucide-react";
+
+/** Clients after the four largest. */
+const OTHERS = { stroke: "stroke-gray-400", fill: "bg-gray-400" };
+
+const PLACES = [
+    { icon: Trophy, badge: "bg-gv-gold/10 text-gv-gold", bar: "border-t-gv-gold", colour: "text-gv-gold", at: "col-span-2 sm:order-2 sm:py-5" },
+    { icon: Medal, badge: "bg-slate-200 text-slate-700", bar: "border-t-slate-500", colour: "text-slate-600", at: "sm:order-1 sm:py-3.5" },
+    { icon: Medal, badge: "bg-orange-100 text-orange-900", bar: "border-t-orange-800", colour: "text-orange-800", at: "sm:order-3 sm:py-2" },
+];
+
+const card = "min-w-0 rounded-2xl border border-gray-200 bg-white";
+
+function Rank({ rank }: { rank: number }) {
+    return <span className={`flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums ${PLACES[rank - 1]?.badge ?? "bg-gray-100 text-gray-700"}`}>{rank}</span>;
+}
+
+function Clients({ count, zh }: { count: number; zh: boolean }) {
+    return <span className="inline-flex items-center gap-1 text-xs text-gray-600"><Users aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />{zh ? `${count} 位客户` : `${count} ${count === 1 ? "client" : "clients"}`}</span>;
+}
+
+function ReferrerDetails({ referrer, zh }: { referrer: Referrer; zh: boolean }) {
+    const { clients, totalUSD } = referrer;
+    const share = (amount: number) => totalUSD > 0 ? amount / totalUSD : 0;
+    const others = clients.slice(SHARES.length);
+    const parts: [number, string][] = [
+        ...SHARES.map(({ stroke }, i): [number, string] => [share(clients[i]?.principalUSD ?? 0), stroke]),
+        [share(others.reduce((sum, c) => sum + c.principalUSD, 0)), OTHERS.stroke],
+    ];
+    return (
+        <>
+            <div className="flex items-center gap-4">
+                <Ring parts={parts} width={3.5} className="h-32 w-32">
+                    <span className="relative text-center text-xs text-gray-600">{zh ? "本金" : "Principal"}<span className="block font-semibold tabular-nums text-gray-900">{usd(totalUSD)}</span></span>
+                </Ring>
+                <div className="min-w-0 space-y-1 text-xs text-gray-600">
+                    <div className="flex items-center gap-2"><Rank rank={referrer.rank} /><h2 className="min-w-0 break-words text-sm font-semibold text-gray-900">{referrer.name}</h2></div>
+                    <p className="break-all">@{referrer.username}</p>
+                    <Clients count={clients.length} zh={zh} />
+                    {others.length > 0 && <p className="flex items-center gap-1.5"><span aria-hidden className={`h-2.5 w-2.5 rounded-sm ${OTHERS.fill}`} />{zh ? `其他：${others.length} 位` : `Others: ${others.length}`}</p>}
+                </div>
+            </div>
+            <ul tabIndex={0} aria-label={zh ? "已推荐客户" : "Referred clients"} className="ml-6 text-xs lg:max-h-[26rem] lg:overflow-y-auto lg:pr-1">
+                {clients.map((client, i) => (
+                    // The branch: a line down from the referrer that stops at the last client.
+                    <li key={client.id} className="relative pl-5 pt-2 before:absolute before:left-0 before:top-0 before:h-full before:w-0.5 before:bg-gv-gold/30 after:absolute after:left-0 after:top-[calc(50%+4px)] after:h-0.5 after:w-5 after:bg-gv-gold/30 last:before:h-[calc(50%+5px)]">
+                        <span className="flex items-center gap-2.5 rounded-xl border border-gray-200 bg-white px-3 py-2">
+                            <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-sm ${(SHARES[i] ?? OTHERS).fill}`} />
+                            <span className="min-w-0 flex-1 break-words font-semibold text-gray-900">{client.name}</span>
+                            <span className="whitespace-nowrap font-semibold tabular-nums text-gray-900">{usd(client.principalUSD)}</span>
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </>
+    );
+}
 
 export default function SalesClient({ lang }: { lang: "en" | "zh" }) {
     const router = useRouter();
-    const { salesData, loading } = useAdmin();
-    const { forexRate } = useSettings();
+    const zh = lang === "zh";
+    const { users, loading } = useAdmin();
+    const isWide = useIsWide();
     const [searchQuery, setSearchQuery] = useState("");
-    const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
-    const [agentReferrals, setAgentReferrals] = useState<any[]>([]);
-    const [isLoadingReferrals, setIsLoadingReferrals] = useState(false);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [isOpen, setIsOpen] = useState(false); // phone and tablet only
 
-    const t = {
-        en: {
-            title: "Global Sales Performance",
-            subtitle: "Tracking institutional referring agents and capital inflow across the network.",
-            searchPlaceholder: "Search agent by username...",
-            tableRank: "Rank",
-            tableAgent: "Agent",
-            tableTotalRef: "Total Ref",
-            tableTotalCapital: "Total Capital",
-            noSales: "No sales performance data available.",
-            detailTitle: "Agent Performance Profile",
-            referredClients: "Referred Clients",
-            noReferrals: "No clients referred yet.",
-            selectAgent: "Select an agent to view drill-down performance"
-        },
-        zh: {
-            title: "全球销售业绩",
-            subtitle: "跟踪机构推荐代理和整个网络的资本流入。",
-            searchPlaceholder: "按用户名搜索代理...",
-            tableRank: "排名",
-            tableAgent: "代理",
-            tableTotalRef: "总推荐",
-            tableTotalCapital: "总资本",
-            noSales: "暂无销售业绩数据。",
-            detailTitle: "代理业绩概况",
-            referredClients: "已推荐客户",
-            noReferrals: "暂未推荐任何客户。",
-            selectAgent: "选择代理以查看详细业绩"
-        }
-    }[lang];
-
-    const fetchAgentReferrals = async (username: string) => {
-        setSelectedAgent(username);
-        setIsLoadingReferrals(true);
-        try {
-            const { data, error } = await supabase
-                .from('profiles')
-                .select('full_name, username, balance, balance_usd')
-                .eq('referred_by_username', username);
-            if (error) throw error;
-            if (data) setAgentReferrals(data);
-        } catch (err: any) {
-            console.error("Referral fetch error:", err.message);
-        } finally {
-            setIsLoadingReferrals(false);
-        }
+    const t = zh ? {
+        title: "推荐人",
+        subtitle: "推荐他人的客户，按被推荐客户的本金总额排列。金额不包括股息。",
+        search: "按姓名或用户名搜索",
+        none: "暂无推荐记录。",
+        noMatch: "找不到推荐人。",
+        details: "推荐人详情",
+        back: "返回名单",
+    } : {
+        title: "Referrers",
+        subtitle: "Clients who referred others, ranked by the total principal of the clients they referred. Dividends are not included.",
+        search: "Search by name or username",
+        none: "No referrals yet.",
+        noMatch: "No referrers found.",
+        details: "Referrer Details",
+        back: "Back to list",
     };
 
-    const filteredSales = salesData.filter(agent => 
-        agent.agent_username.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const referrers = useMemo(() => rankReferrers(users), [users]);
+    const query = searchQuery.trim().toLowerCase();
+    const matches = query ? referrers.filter((r) => [r.name, r.username].some((text) => text.toLowerCase().includes(query))) : referrers;
+    const podium = query ? [] : referrers.slice(0, PLACES.length);
+    const listed = matches.slice(podium.length);
+    const { pageRows, pager } = usePaged(listed, lang);
+    const selected = matches.find((r) => r.id === selectedId) ?? matches[0];
+    const open = (id: string) => { setSelectedId(id); setIsOpen(true); };
 
-    if (loading) return <div className="flex items-center justify-center p-20"><div className="h-10 w-10 border-4 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>;
+    if (loading) return <PageSkeleton />;
 
     return (
-        <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-            {/* Standard Header */}
-            <div className="flex items-center gap-6">
-                <button 
+        <div className="space-y-3 animate-in fade-in duration-300">
+            <div className="flex items-center gap-3">
+                <button
+                    type="button"
+                    aria-label="Back / 返回"
                     onClick={() => router.push(`/admin?lang=${lang}`)}
-                    className="h-12 w-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-gv-gold transition-all shadow-sm hover:shadow-md"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-gray-200 bg-white text-gray-600 hover:text-gv-gold lg:h-9 lg:w-9"
                 >
-                    <ArrowLeft className="h-6 w-6" />
+                    <ArrowLeft aria-hidden className="h-4 w-4" />
                 </button>
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-slate-900 uppercase tracking-tighter leading-none">{t.title}</h1>
-                    <p className="text-slate-400 text-sm font-medium">{t.subtitle}</p>
-                </div>
+                <h1 className="text-sm font-semibold text-gray-900">{t.title}</h1>
+                <InfoTip text={t.subtitle} />
             </div>
 
-            {/* Filter Controls Card - Separated from Header */}
-            <div className="bg-white border border-gray-200 rounded-[2.5rem] p-8 md:p-10 flex flex-wrap items-center gap-8 shadow-sm">
-                <div className="flex flex-col md:flex-row gap-4 min-w-full lg:min-w-[500px] flex-1">
-                    <div className="relative group flex-1">
-                        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-300 group-focus-within:text-gv-gold transition-colors">
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                        </div>
-                        <input
-                            type="text"
-                            placeholder={t.searchPlaceholder}
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="bg-slate-50 border border-slate-100 rounded-2xl pl-12 pr-6 py-4 text-xs w-full focus:outline-none focus:border-gv-gold focus:bg-white focus:shadow-xl transition-all font-bold placeholder:text-slate-300"
-                        />
+            <div className="relative">
+                <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-600" />
+                <input type="search" aria-label={t.search} placeholder={t.search} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-9" />
+            </div>
+
+            {podium.length > 0 && (
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-end sm:gap-3">
+                    {podium.map((r, i) => {
+                        const { icon: Icon, bar, colour, at } = PLACES[i];
+                        const active = isWide && r.id === selected?.id;
+                        return (
+                            <button key={r.id} type="button" aria-current={active || undefined} onClick={() => open(r.id)} className={`nav-press flex min-w-0 flex-col items-center gap-0.5 rounded-2xl border border-t-4 bg-white px-2 py-3 text-center sm:flex-1 ${bar} ${at} ${active ? "border-x-gv-gold border-b-gv-gold ring-1 ring-gv-gold" : "border-x-gray-200 border-b-gray-200 hover:bg-gray-50"}`}>
+                                <Icon aria-hidden className={`h-6 w-6 ${colour}`} strokeWidth={1.75} />
+                                <span className="max-w-full break-words text-sm font-semibold text-gray-900">{r.rank}. {r.name}</span>
+                                <Clients count={r.clients.length} zh={zh} />
+                                <span className="text-sm font-semibold tabular-nums text-gray-900">{usd(r.totalUSD)}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            {matches.length === 0 && (
+                <div className={`${card} flex flex-col items-center gap-3 py-8 text-xs text-gray-600`}>
+                    <span aria-hidden className="flex h-14 w-14 items-center justify-center rounded-full bg-gray-100"><Inbox className="h-6 w-6" strokeWidth={1.5} /></span>
+                    {query ? t.noMatch : t.none}
+                </div>
+            )}
+
+            <div className={`grid items-start gap-3 ${listed.length > 0 ? "lg:grid-cols-[2fr_3fr]" : ""}`}>
+                {listed.length > 0 && (
+                    <section className={`${card} p-2`}>
+                        <ul className="space-y-1">
+                            {pageRows.map((r) => {
+                                const active = isWide && r.id === selected?.id;
+                                return (
+                                    <li key={r.id}>
+                                        <button type="button" aria-current={active || undefined} onClick={() => open(r.id)} className={`flex w-full items-center gap-3 rounded-lg p-2 text-left text-xs ${active ? "bg-gv-gold/10" : "hover:bg-gray-50"}`}>
+                                            <Rank rank={r.rank} />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="flex justify-between gap-3 font-semibold text-gray-900"><span className="min-w-0 truncate">{r.name}</span><span className="whitespace-nowrap tabular-nums">{usd(r.totalUSD)}</span></span>
+                                                <span aria-hidden className="my-1.5 block h-2 overflow-hidden rounded bg-gray-100">
+                                                    {r.totalUSD > 0 && <span className="block h-full min-w-1 rounded bg-gv-gold" style={{ width: `${(r.totalUSD / referrers[0].totalUSD) * 100}%` }} />}
+                                                </span>
+                                                <Clients count={r.clients.length} zh={zh} />
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                        {pager}
+                    </section>
+                )}
+                {isWide && selected && (
+                    <section aria-label={t.details} className={`${card} p-4`}><ReferrerDetails key={selected.id} referrer={selected} zh={zh} /></section>
+                )}
+            </div>
+
+            {!isWide && isOpen && selected && (
+                <Dialog label={t.details} onClose={() => setIsOpen(false)} className="p-0! sm:p-4!">
+                    <div className="h-full w-full overflow-y-auto bg-white p-4 sm:h-auto sm:max-h-full sm:max-w-xl sm:rounded-2xl">
+                        <div className="mb-3 flex items-center gap-3 text-sm font-semibold text-gray-900"><IconButton icon={ArrowLeft} label={t.back} onClick={() => setIsOpen(false)} />{t.details}</div>
+                        <ReferrerDetails referrer={selected} zh={zh} />
                     </div>
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                {/* Leaderboard */}
-                <div className="lg:col-span-2 overflow-hidden border border-gray-200 rounded-[40px] bg-white backdrop-blur-md shadow-2xl">
-                    <div className="overflow-x-auto overflow-y-auto max-h-[600px] scrollbar-thin scrollbar-thumb-gray-200">
-                        {/* Desktop View (Table) */}
-                        <table className="w-full text-left hidden md:table">
-                            <thead className="bg-white border-b border-gray-200 text-[10px] font-black uppercase tracking-widest text-gray-400 sticky top-0 z-10">
-                                <tr>
-                                    <th className="px-8 py-6">{t.tableRank}</th>
-                                    <th className="px-8 py-6">{t.tableAgent}</th>
-                                    <th className="px-8 py-6">{t.tableTotalRef}</th>
-                                    <th className="px-8 py-6 text-right">{t.tableTotalCapital}</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
-                                {filteredSales.map((agent, index) => (
-                                    <tr 
-                                        key={agent.agent_username} 
-                                        className={`text-sm group hover:bg-gray-50 transition-colors cursor-pointer ${selectedAgent === agent.agent_username ? "bg-gv-gold/5 border-gv-gold/20" : ""}`}
-                                        onClick={() => fetchAgentReferrals(agent.agent_username)}
-                                    >
-                                        <td className="px-8 py-6">
-                                            <div className="flex items-center gap-3">
-                                                <span className="font-mono text-gray-500 text-[10px]">#{(index + 1).toString().padStart(2, '0')}</span>
-                                                {index === 0 && <span className="text-xl">🥇</span>}
-                                                {index === 1 && <span className="text-xl">🥈</span>}
-                                                {index === 2 && <span className="text-xl">🥉</span>}
-                                            </div>
-                                        </td>
-                                        <td className="px-8 py-6">
-                                            <div className="font-black text-gray-900 group-hover:text-gv-gold transition-colors uppercase tracking-tight">@{agent.agent_username}</div>
-                                        </td>
-                                        <td className="px-8 py-6 font-bold text-gray-400">{agent.total_referrals} Clients</td>
-                                        <td className="px-8 py-6 text-right">
-                                            <div className="flex flex-col">
-                                                <span className="font-black text-emerald-400 tabular-nums text-sm">$ {(Number(agent.total_referred_capital_usd || (Number(agent.total_referred_capital || 0) / forexRate))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-
-                        {/* Mobile View (Grid Cards) */}
-                        <div className="md:hidden divide-y divide-gray-100">
-                            {filteredSales.map((agent, index) => (
-                                <div 
-                                    key={agent.agent_username} 
-                                    className={`flex flex-col animate-in slide-in-from-right-4 duration-300 ${selectedAgent === agent.agent_username ? "bg-gv-gold/5" : "bg-white"}`}
-                                >
-                                    <div 
-                                        onClick={() => fetchAgentReferrals(agent.agent_username)}
-                                        className="px-6 py-5 space-y-4 hover:bg-gray-50 transition-colors"
-                                    >
-                                        <div className="flex justify-between items-center">
-                                            <div className="flex items-center gap-2">
-                                                <span className="font-mono text-gray-400 text-[10px]">RANK #{index + 1}</span>
-                                                {index < 3 && <span className="text-sm">{index === 0 ? "🥇" : index === 1 ? "🥈" : "🥉"}</span>}
-                                            </div>
-                                            <span className="text-[9px] font-black uppercase text-gray-400 tracking-widest">{agent.total_referrals} REFS</span>
-                                        </div>
-                                        <div className="flex justify-between items-end">
-                                            <div className="space-y-1">
-                                                <span className="text-[12px] font-black uppercase tracking-widest text-gray-900 leading-none">@{agent.agent_username}</span>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-sm font-black text-emerald-500 tabular-nums tracking-tighter">
-                                                    $ {(Number(agent.total_referred_capital_usd || (Number(agent.total_referred_capital || 0) / forexRate))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                </p>
-                                                <p className="text-[8px] font-bold text-gray-300 uppercase italic">Total Volume</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-
-                        {filteredSales.length === 0 && (
-                            <div className="p-20 text-center text-gray-400 font-black uppercase tracking-widest">{t.noSales}</div>
-                        )}
-                    </div>
-                </div>
-
-                {/* Detail Panel */}
-                <div className="bg-gray-50 border border-gray-200 rounded-[40px] p-8 h-fit min-h-[500px] shadow-2xl backdrop-blur-xl relative overflow-hidden">
-                    <div className="absolute top-0 right-0 p-8 opacity-5 select-none text-9xl font-black">GV</div>
-                    {selectedAgent ? (
-                        <div className="space-y-10 animate-in fade-in slide-in-from-right-4 duration-500 relative z-10">
-                                <div>
-                                    <h4 className="text-[10px] font-black uppercase tracking-widest text-gv-gold mb-2">{t.detailTitle}</h4>
-                                    <div className="text-4xl font-black text-gray-900 uppercase tracking-tighter">@{selectedAgent}</div>
-                                    <div className="mt-4 flex flex-col">
-                                        {(() => {
-                                            const totalUSD = agentReferrals.reduce((sum, ref) => sum + Number(ref.balance_usd || 0), 0);
-                                            return (
-                                                <>
-                                                    <span className="text-2xl font-black text-emerald-500 tabular-nums">$ {totalUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                                </>
-                                            );
-                                        })()}
-                                    </div>
-                                </div>
-                                
-                                <div className="space-y-6">
-                                    <h5 className="text-[10px] font-black uppercase tracking-widest text-gray-500 border-b border-gray-200 pb-2">{t.referredClients} ({agentReferrals.length})</h5>
-                                    <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                                        {isLoadingReferrals ? (
-                                            <div className="py-20 flex justify-center"><div className="h-6 w-6 border-2 border-gv-gold border-t-transparent animate-spin rounded-full"></div></div>
-                                        ) : agentReferrals.map((ref, i) => (
-                                            <div key={i} className="bg-white border border-gray-200 p-5 rounded-3xl flex items-center justify-between group hover:border-gray-200 transition-all">
-                                                <div>
-                                                    <div className="text-xs font-black text-gray-900 uppercase tracking-tight">{ref.full_name || ref.username}</div>
-                                                    <div className="text-[9px] text-gray-400 font-bold uppercase tracking-widest">@{ref.username}</div>
-                                                </div>
-                                                <div className="text-right">
-                                                    <div className="flex flex-col">
-                                                        <span className="text-xs font-black text-emerald-400">$ {(Number(ref.balance_usd || (Number(ref.balance || 0) / forexRate))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    {agentReferrals.length === 0 && !isLoadingReferrals && (
-                                        <div className="text-center py-20 text-gray-400 text-[10px] font-black uppercase tracking-widest">{t.noReferrals}</div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="h-full flex flex-col items-center justify-center text-center p-10 space-y-6">
-                            <div className="h-24 w-24 bg-white rounded-full flex items-center justify-center border border-gray-200">
-                                <svg className="h-10 w-10 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
-                            </div>
-                            <div className="text-[10px] font-black uppercase tracking-widest text-gray-500 max-w-[140px] leading-relaxed">{t.selectAgent}</div>
-                        </div>
-                    )}
-                </div>
-            </div>
+                </Dialog>
+            )}
         </div>
     );
 }

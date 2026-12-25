@@ -34,7 +34,7 @@ export const safeStorage = {
             const result = window.localStorage.getItem(testKey) === "1";
             window.localStorage.removeItem(testKey);
             return result;
-        } catch (e) {
+        } catch {
             return false;
         }
     },
@@ -76,3 +76,13 @@ export const safeStorage = {
         }
     }
 };
+
+export const AUTH_COOKIE = "gv-auth-v1";
+
+/** Mirrors the session token in a cookie for the middleware and server actions; null clears it. */
+export function setAuthCookie(token: string | null) {
+    const secure = window.location.protocol === "https:" ? " Secure;" : "";
+    document.cookie = token
+        ? `${AUTH_COOKIE}=${encodeURIComponent(token)}; path=/; max-age=31536000; SameSite=Lax;${secure}`
+        : `${AUTH_COOKIE}=; path=/; max-age=0;`;
+}

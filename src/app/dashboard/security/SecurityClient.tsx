@@ -1,105 +1,97 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter } from "next/navigation";
-import { useUser } from "@/providers/UserProvider";
-import { supabase } from "@/lib/supabaseClient";
-import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { Circle, CircleCheck, LoaderCircle, ShieldCheck } from "lucide-react";
+import { notify } from "@/components/Feedback";
+import PasswordInput from "@/components/PasswordInput";
+import { changePassword } from "@/lib/supabaseClient";
+import { useAuth } from "@/providers/AuthProvider";
 
-export default function SecurityClient({ lang }: { lang: "en" | "zh" }) {
-    const router = useRouter();
-    const { userProfile: user } = useUser();
-    const [isSubmitting, setIsSubmitting] = useState(false);
+const EMPTY = { current: "", next: "", confirm: "" };
+type Field = keyof typeof EMPTY;
 
-    const t = {
-        en: {
-            securityTitle: "Security Settings",
-            securitySubtitle: "Maintain the highest level of security for your institutional account by regularly updating your access credentials.",
-            currentPass: "Current Password",
-            newPass: "New Password",
-            confirmPass: "Confirm New Password",
-            updateBtn: "Update Credentials",
-            passwordSuccess: "Password updated successfully.",
-            passwordError: "Incorrect current password or mismatch in new passwords.",
-        },
-        zh: {
-            securityTitle: "安全设置",
-            securitySubtitle: "通过定期更新您的访问凭据，为您的机构账户提供最高级别的安全保护。",
-            currentPass: "当前密码",
-            newPass: "新密码",
-            confirmPass: "确认新密码",
-            updateBtn: "更新凭据",
-            passwordSuccess: "密码更新成功。",
-            passwordError: "当前密码不正确或新密码不匹配。",
-        }
-    }[lang];
+export default function SecurityClient({ lang, staff = false }: { lang: "en" | "zh"; staff?: boolean }) {
+    const zh = lang === "zh";
+    const { user } = useAuth();
+    const [values, setValues] = useState(EMPTY);
+    const [wrong, setWrong] = useState(false);
+    const [busy, setBusy] = useState(false);
 
-    const handlePasswordUpdate = async (e: React.FormEvent<HTMLFormElement>) => {
+    const { current, next, confirm } = values;
+    const rules: [text: string, ok: boolean][] = [
+        [zh ? "至少 8 个字符" : "At least 8 characters", next.length >= 8],
+        [zh ? "与当前密码不同" : "Different from the current one", !!current && !!next && next !== current],
+        [zh ? "两次输入的新密码一致" : "Both new passwords match", !!next && next === confirm],
+    ];
+    const ready = !!user?.email && !!current && rules.every(([, ok]) => ok);
+
+    const submit = async (e: React.FormEvent) => {
         e.preventDefault();
-        const formData = new FormData(e.currentTarget);
-        const currentPassword = formData.get("currentPassword") as string;
-        const newPassword = formData.get("newPassword") as string;
-        const confirmPassword = formData.get("confirmPassword") as string;
-
-        if (newPassword !== confirmPassword) {
-            alert(t.passwordError);
-            return;
+        if (!ready || busy) return;
+        setBusy(true);
+        const error = await changePassword(user.email, current, next);
+        setBusy(false);
+        if (error?.code === "invalid_credentials") return setWrong(true);
+        if (error) {
+            console.error("[security] change password:", error);
+            return notify(zh ? "密码未能更改，请重试。" : error.message);
         }
+        setValues(EMPTY);
+        notify(zh ? "密码已更改。" : "Your password has been changed.", "success");
+    };
 
-        setIsSubmitting(true);
-        // Supabase update password logic
-        const { error } = await supabase.auth.updateUser({ password: newPassword });
-        if (error) alert(error.message);
-        else alert(t.passwordSuccess);
-        setIsSubmitting(false);
+    const field = (name: Field, label: string) => {
+        const error = name === "current" && wrong;
+        return (
+            <div>
+                <PasswordInput
+                    id={`password-${name}`}
+                    lang={lang}
+                    label={label}
+                    autoComplete={name === "current" ? "current-password" : "new-password"}
+                    required
+                    aria-invalid={error}
+                    aria-describedby={name === "current" ? "password-error" : "password-rules"}
+                    value={values[name]}
+                    onChange={(e) => { setValues({ ...values, [name]: e.target.value }); if (name === "current") setWrong(false); }}
+                />
+                {name === "current" && <p id="password-error" role="alert" className="mt-1 font-semibold text-red-700 empty:hidden">{error && (zh ? "当前密码不正确。" : "The current password is incorrect.")}</p>}
+            </div>
+        );
     };
 
     return (
-        <div className="space-y-12 animate-in fade-in duration-700 pb-20">
-            {/* Standard Header */}
-            <div className="flex items-center gap-6">
-                <button 
-                    onClick={() => router.push(`/dashboard?lang=${lang}`)}
-                    className="h-12 w-12 rounded-2xl bg-white border border-gray-200 flex items-center justify-center text-gray-400 hover:text-gv-gold transition-all shadow-sm hover:shadow-md"
-                >
-                    <ArrowLeft className="h-6 w-6" />
-                </button>
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-black text-gray-900 uppercase tracking-tighter leading-none">{t.securityTitle}</h1>
-                    <p className="text-gray-400 text-sm font-medium">{t.securitySubtitle}</p>
-                </div>
-            </div>
-
-            <div className="bg-gray-50 border border-gray-200 p-8 rounded-3xl shadow-2xl relative overflow-hidden group max-w-2xl">
-                <div className="absolute top-0 right-0 w-64 h-64 bg-gv-gold/5 blur-[100px] -translate-y-1/2 translate-x-1/2 group-hover:bg-gv-gold/10 transition-all duration-1000"></div>
-                <div className="relative z-10 space-y-10">
-
-                    <form onSubmit={handlePasswordUpdate} className="grid gap-6">
-                        {[
-                            { label: t.currentPass, name: "currentPassword" },
-                            { label: t.newPass, name: "newPassword" },
-                            { label: t.confirmPass, name: "confirmPassword" },
-                        ].map((field, i) => (
-                            <div key={i} className="space-y-2">
-                                <label className="text-gray-400 text-[10px] font-black uppercase tracking-widest px-1">{field.label}</label>
-                                <input
-                                    name={field.name}
-                                    type="password"
-                                    required
-                                    className="w-full bg-white border border-gray-200 rounded-xl p-4 text-base font-bold focus:outline-none focus:border-gv-gold transition-all"
-                                    placeholder="••••••••"
-                                />
-                            </div>
+        <div className="mx-auto max-w-4xl space-y-3 text-xs text-gray-600 animate-in fade-in duration-300">
+            <h1 className="text-sm font-semibold text-gray-900">{zh ? "更改密码" : "Change password"}</h1>
+            <div className="grid items-start gap-3 md:grid-cols-5">
+                <form onSubmit={submit} className="min-w-0 space-y-3 rounded-2xl border border-gray-200 bg-white p-3 sm:p-4 md:col-span-3">
+                    <input type="email" autoComplete="username" value={user?.email ?? ""} readOnly hidden />
+                    {field("current", zh ? "当前密码" : "Current password")}
+                    {field("next", zh ? "新密码" : "New password")}
+                    {field("confirm", zh ? "确认新密码" : "Confirm new password")}
+                    <button type="submit" disabled={!ready || busy} className="nav-press flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-gv-gold px-4 font-semibold text-white hover:bg-gv-gold/90 disabled:opacity-40 lg:min-h-9">
+                        {busy && <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />}{busy ? (zh ? "更改中…" : "Changing…") : (zh ? "更改密码" : "Change password")}
+                    </button>
+                    <Link href={`/reset-password?lang=${lang}`} className="flex min-h-11 items-center justify-center font-semibold text-gv-gold hover:underline lg:min-h-8">{zh ? "忘记当前密码？" : "Forgot your current password?"}</Link>
+                </form>
+                <section className="min-w-0 rounded-2xl bg-slate-900 p-4 text-gray-300 md:col-span-2">
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-white"><ShieldCheck aria-hidden className="h-5 w-5" strokeWidth={1.75} />{zh ? "您的新密码" : "Your new password"}</h2>
+                    <ul id="password-rules" className="mt-3 space-y-2">
+                        {rules.map(([text, ok]) => (
+                            <li key={text} className={`flex items-center gap-2 ${ok ? "text-white" : ""}`}>
+                                {ok ? <CircleCheck aria-hidden className="h-4 w-4 shrink-0 text-emerald-300" /> : <Circle aria-hidden className="h-4 w-4 shrink-0" />}
+                                {text}<span className="sr-only">{ok ? (zh ? "：已符合" : ": done") : (zh ? "：未符合" : ": not yet")}</span>
+                            </li>
                         ))}
-                        <button
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="w-full bg-gv-gold text-black font-black py-5 rounded-2xl uppercase tracking-widest text-lg shadow-xl hover:-translate-y-1 transition-all flex items-center justify-center gap-4 mt-8"
-                        >
-                            {isSubmitting ? <div className="h-5 w-5 border-2 border-black border-t-transparent animate-spin rounded-full"></div> : t.updateBtn}
-                        </button>
-                    </form>
-                </div>
+                    </ul>
+                    <div className="mt-3 space-y-2 border-t border-slate-700 pt-3">
+                        <p>{zh ? "请勿与其他户口使用相同密码。" : "Do not use the same password as your other accounts."}</p>
+                        <p>{staff
+                            ? (zh ? "请勿将密码告诉任何人，包括其他职员。" : "Do not share your password with anyone, including other staff.")
+                            : (zh ? "我们的职员绝不会索取您的密码或安全密码 (PIN)。" : "Our staff will never ask for your password or PIN.")}</p>
+                    </div>
+                </section>
             </div>
         </div>
     );

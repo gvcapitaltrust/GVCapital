@@ -3,7 +3,7 @@
 :root {
   --background: #FAFAF8;
   --foreground: #1a1a1a;
-  --color-gv-gold: #9A7D2E;
+  --color-gv-gold: #7F640A;
   --color-surface: #FFFFFF;
   --color-surface-alt: #F5F5F3;
   --color-border: #E8E6E1;
@@ -17,12 +17,42 @@
   --color-gv-gold: var(--color-gv-gold);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  --radius-2xl: 12px;
+
+  /* Two text sizes only: 12px and 14px. Every larger name is capped at 14px. */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.5;
+  --text-base: 14px;
+  --text-base--line-height: 1.5;
+  --text-lg: 14px;
+  --text-lg--line-height: 1.5;
+  --text-xl: 14px;
+  --text-xl--line-height: 1.5;
+  --text-2xl: 14px;
+  --text-2xl--line-height: 1.5;
+  --text-3xl: 14px;
+  --text-3xl--line-height: 1.5;
+  --text-4xl: 14px;
+  --text-4xl--line-height: 1.5;
+  --text-5xl: 14px;
+  --text-5xl--line-height: 1.5;
+  --text-6xl: 14px;
+  --text-6xl--line-height: 1.5;
+  --text-7xl: 14px;
+  --text-7xl--line-height: 1.5;
+  --text-8xl: 14px;
+  --text-8xl--line-height: 1.5;
+  --text-9xl: 14px;
+  --text-9xl--line-height: 1.5;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
   overflow-x: hidden;
   accent-color: var(--color-gv-gold);
 }
@@ -64,8 +94,8 @@ body {
 }
 
 @keyframes gold-glow {
-  0%, 100% { filter: drop-shadow(0 0 5px rgba(154, 125, 46, 0.15)); }
-  50% { filter: drop-shadow(0 0 15px rgba(154, 125, 46, 0.35)); }
+  0%, 100% { filter: drop-shadow(0 0 5px rgba(127,100,10, 0.15)); }
+  50% { filter: drop-shadow(0 0 15px rgba(127,100,10, 0.35)); }
 }
 
 .animate-slide-in-right {
@@ -80,6 +110,15 @@ body {
   animation: gold-glow 3s infinite ease-in-out;
 }
 
+/* Menu items give a small press on tap, like a real button. */
+.nav-press {
+  transition-property: transform, color, background-color, border-color;
+  transition-duration: 0.15s;
+}
+.nav-press:active {
+  transform: scale(0.96);
+}
+
 @layer utilities {
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom);
@@ -89,5 +128,100 @@ body {
   }
   .mb-safe {
     margin-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Entrance animations: animate-in plus fade-in, zoom-in-* and slide-in-from-*. */
+@keyframes enter {
+  from {
+    opacity: var(--enter-opacity, 1);
+    transform: translate(var(--enter-x, 0), var(--enter-y, 0)) scale(var(--enter-scale, 1));
+  }
+}
+
+@utility animate-in {
+  animation: enter 0.25s ease-out;
+}
+@utility fade-in {
+  --enter-opacity: 0;
+}
+@utility zoom-in-90 {
+  --enter-scale: 0.9;
+}
+@utility zoom-in-95 {
+  --enter-scale: 0.95;
+}
+@utility slide-in-from-top-* {
+  --enter-y: calc(var(--spacing) * --value(integer) * -1);
+}
+@utility slide-in-from-bottom-* {
+  --enter-y: calc(var(--spacing) * --value(integer));
+}
+@utility slide-in-from-left-* {
+  --enter-x: calc(var(--spacing) * --value(integer) * -1);
+}
+@utility slide-in-from-right-* {
+  --enter-x: calc(var(--spacing) * --value(integer));
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gv-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The gold border and soft ring replace the outline on a selected text box. */
+:is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="file"], [type="range"]):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--color-gv-gold) 20%, transparent);
+  outline-offset: 0;
+  border-color: var(--color-gv-gold);
+}
+
+@layer base {
+  /* One text box style for the whole site. Pages add only width and icon space. */
+  :is(input, select, textarea):where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"])) {
+    height: 44px;
+    padding: 0 12px;
+    border: 1px solid #8a8f98;
+    border-radius: 8px;
+    background-color: #fff;
+    color: #111827;
+    font-size: 14px;
+    font-weight: 400;
+    transition: border-color 0.15s, outline-color 0.15s;
+  }
+  :is(input, select, textarea):disabled {
+    background-color: #f3f4f6;
+    color: #4b5563;
+    cursor: not-allowed;
+  }
+  :is(input, textarea)::placeholder {
+    color: #6b7280;
+  }
+  textarea {
+    height: auto;
+    min-height: 88px;
+    padding-block: 8px;
+  }
+  @media (width >= 64rem) {
+    :is(input, select):where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"])) {
+      height: 38px;
+    }
+  }
+  /* An amount never breaks between the currency sign and the number. */
+  .tabular-nums { white-space: nowrap; }
+  /* A label above its field is a block, or the space between them is ignored. */
+  label:has(+ input, + select, + textarea, + div) {
+    display: block;
   }
 }

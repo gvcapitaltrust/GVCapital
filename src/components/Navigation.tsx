@@ -19,16 +19,16 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
     en: {
       services: "Services",
       about: "About Us",
-      contact: "Contact",
-      login: "Client Login",
-      dashboard: "Dashboard",
+      contact: "Contact Us",
+      login: "Log In",
+      dashboard: "My Account",
     },
     zh: {
       services: "服务",
       about: "关于我们",
       contact: "联系我们",
-      login: "客户登录",
-      dashboard: "控制台",
+      login: "登入",
+      dashboard: "我的户口",
     },
   };
 
@@ -43,13 +43,13 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
               <img
                 src="/logo2.png"
                 alt="GV Capital Trust Logo"
-                className="h-[40px] sm:h-[60px] w-auto object-contain  drop-shadow-[0_4px_6px_rgba(212,175,55,0.4)]"
+                className="h-[40px] sm:h-[60px] w-auto object-contain drop-shadow-[0_4px_6px_rgba(127,100,10,0.4)]"
               />
             </Link>
           </div>
 
           <div className="flex items-center gap-4 sm:gap-8">
-            <div className="hidden items-center gap-6 text-sm font-black uppercase tracking-widest text-gray-500 md:flex">
+            <div className="hidden items-center gap-6 text-sm font-semibold text-gray-600 md:flex">
               <Link href={`/services?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.services}</Link>
               <Link href={`/about?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.about}</Link>
               <Link href={`/contact?lang=${lang}`} className="hover:text-gv-gold transition-colors">{t.contact}</Link>
@@ -59,7 +59,7 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
               {/* Language Switcher - Hide on very small screens, show in mobile menu instead? No, keep it accessible. */}
               <button
                 onClick={() => setLang(lang === "en" ? "zh" : "en")}
-                className="hidden sm:block rounded-full border border-white/20 px-3 py-1 text-[10px] font-black uppercase tracking-widest hover:bg-gray-100 transition-all text-gray-900"
+                className="hidden sm:block rounded-full border border-white/20 px-3 py-1 text-xs font-extrabold uppercase tracking-widest hover:bg-gray-100 transition-all text-gray-900"
               >
                 {lang === "en" ? "简体中文" : "English"}
               </button>
@@ -69,14 +69,14 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
                 {user ? (
                   <Link
                     href={`/dashboard?lang=${lang}`}
-                    className="rounded-full bg-gv-gold px-6 py-2.5 text-xs font-black uppercase tracking-widest text-black hover:bg-gv-gold/90 transition-all active:scale-95 shadow-[0_10px_20px_rgba(212,175,55,0.2)]"
+                    className="rounded-full bg-gv-gold px-6 py-2.5 text-xs font-extrabold uppercase tracking-widest text-white hover:bg-gv-gold/90 transition-all active:scale-95 shadow-[0_10px_20px_rgba(127,100,10,0.2)]"
                   >
                     {t.dashboard}
                   </Link>
                 ) : (
                   <Link
                     href={`/login?lang=${lang}`}
-                    className="rounded-full bg-gv-gold px-6 py-2.5 text-xs font-black uppercase tracking-widest text-black hover:bg-gv-gold/90 transition-all active:scale-95 shadow-[0_10px_20px_rgba(212,175,55,0.2)]"
+                    className="rounded-full bg-gv-gold px-6 py-2.5 text-xs font-extrabold uppercase tracking-widest text-white hover:bg-gv-gold/90 transition-all active:scale-95 shadow-[0_10px_20px_rgba(127,100,10,0.2)]"
                   >
                     {t.login}
                   </Link>
@@ -84,7 +84,7 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
               </div>
 
               {/* Mobile Menu Toggle */}
-              <button
+              <button aria-label="Menu / 菜单"
                 onClick={() => setIsMenuOpen(true)}
                 className="md:hidden p-2 rounded-xl bg-white border border-gray-200 text-gray-900 hover:bg-gray-100 transition-all"
               >
@@ -99,8 +99,6 @@ export default function Navigation({ lang, setLang }: NavigationProps) {
         isOpen={isMenuOpen}
         onClose={() => setIsMenuOpen(false)}
         lang={lang}
-        currentTab=""
-        isPublicPage={true}
       />
     </>
   );
