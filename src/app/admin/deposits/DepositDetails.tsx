@@ -1,17 +1,18 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CalendarDays, Landmark, Lock, Maximize2, MessageSquare, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarDays, Landmark, Lock, Maximize2, MessageSquare, type LucideIcon } from "lucide-react";
 import ReceiptPreview, { isPdf } from "@/components/ReceiptPreview";
 import StatusBadge from "@/components/StatusBadge";
 import TierMedal from "@/components/TierMedal";
 import TxTracker from "@/components/TxTracker";
-import { useWalletAddresses } from "@/hooks/useWalletAddresses";
 import { formatDateTime } from "@/lib/dateUtils";
 import { choseLongLock } from "@/lib/ledger";
 import { supabase } from "@/lib/supabaseClient";
 import { getTierByAmount } from "@/lib/tierUtils";
-import { isWalletNetwork } from "@/lib/walletAddresses";
+import { methodLabel } from "@/lib/txDisplay";
+
+const rm = (n: number) => `RM ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function Row({ icon: Icon, label, children }: { icon?: LucideIcon; label: string; children: React.ReactNode }) {
     return (
@@ -25,13 +26,12 @@ function Row({ icon: Icon, label, children }: { icon?: LucideIcon; label: string
     );
 }
 
-/** Receipt, details and progress of one deposit. TxReview remounts it per deposit, so a slow receipt never shows under another one. */
+/** Payment slip, details and progress of one deposit. TxReview remounts it per deposit, so a slow slip never shows under another one. */
 export default function DepositDetails({ tx, amount, lang, onApprove, onReject, closeButton }: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tx: any; amount: string; lang: "en" | "zh"; onApprove: () => void; onReject: () => void; closeButton?: React.ReactNode;
 }) {
     const zh = lang === "zh";
-    const { map: walletMap } = useWalletAddresses();
     // null = loading, "" = nothing to show
     const [receiptUrl, setReceiptUrl] = useState<string | null>(tx.receipt_url ? null : "");
 
@@ -43,17 +43,17 @@ export default function DepositDetails({ tx, amount, lang, onApprove, onReject, 
         return () => { current = false; };
     }, [tx.receipt_url]);
 
-    const method = String(tx.metadata?.payment_method || "");
-    const isUsdt = method.startsWith("usdt");
-    const network = method.split("_")[1] || "";
-    const savedAddress = tx.metadata?.payment_address;
-    const liveAddress = isWalletNetwork(network) ? walletMap[network]?.address : undefined;
+    const paidTo = tx.metadata?.payment_address;
+    // Ringgit at the rate the server recorded. Staff compare it with the slip and the bank record.
+    const toReceive = tx.metadata?.payment_method === "duitnow" ? Number(tx.metadata.amount_myr || 0) : 0;
+    const shown = Number(tx.metadata?.shown_myr || 0);
 
     return (
         <div className="space-y-4">
             <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold tabular-nums text-gray-900">{amount}</p>
+                    {toReceive > 0 && <p className="text-sm font-semibold tabular-nums text-gv-gold">{zh ? "应收：" : "To receive: "}{rm(toReceive)}</p>}
                     <p className="break-all text-xs text-gray-600">{zh ? "参考号码：" : "Ref: "}{tx.ref_id}</p>
                 </div>
                 <StatusBadge status={tx.status} lang={lang} />
@@ -64,20 +64,20 @@ export default function DepositDetails({ tx, amount, lang, onApprove, onReject, 
                 <div className="relative h-72 overflow-hidden rounded-xl border border-gray-200 bg-gray-50">
                     {receiptUrl ? (
                         <>
-                            <ReceiptPreview url={receiptUrl} isPdf={isPdf(tx.receipt_url)} className="absolute inset-0 m-auto min-h-0!" />
+                            <ReceiptPreview url={receiptUrl} isPdf={isPdf(tx.receipt_url)} label={zh ? "付款单据" : "Payment slip"} className="absolute inset-0 m-auto min-h-0!" />
                             <a
                                 href={receiptUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                aria-label={zh ? "以原尺寸打开凭证" : "Open receipt in full size"}
-                                title={zh ? "以原尺寸打开凭证" : "Open receipt in full size"}
+                                aria-label={zh ? "以原尺寸打开付款单据" : "Open payment slip in full size"}
+                                title={zh ? "以原尺寸打开付款单据" : "Open payment slip in full size"}
                                 className="absolute bottom-2 right-2 flex h-11 w-11 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-700 hover:text-gv-gold lg:h-8 lg:w-8"
                             >
                                 <Maximize2 aria-hidden className="h-4 w-4" strokeWidth={1.75} />
                             </a>
                         </>
                     ) : receiptUrl === "" ? (
-                        <p className="flex h-full items-center justify-center p-4 text-center text-xs text-gray-600">{zh ? "没有可显示的凭证。" : "No receipt to show."}</p>
+                        <p className="flex h-full items-center justify-center p-4 text-center text-xs text-gray-600">{zh ? "没有可显示的付款单据。" : "No payment slip to show."}</p>
                     ) : (
                         <div className="flex h-full items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-gv-gold border-t-transparent" /></div>
                     )}
@@ -91,17 +91,11 @@ export default function DepositDetails({ tx, amount, lang, onApprove, onReject, 
                             <span className="block break-all font-normal text-gray-600">@{tx.profiles?.username}</span>
                         </Row>
                     </div>
-                    <Row icon={isUsdt ? Wallet : Landmark} label={zh ? "支付方式" : "Payment method"}>
-                        {tx.metadata?.is_adjustment ? (zh ? "由职员调整结余" : "Balance change by staff") : !method ? (zh ? "没有记录" : "Not recorded") : isUsdt ? `USDT (${network.toUpperCase()})` : zh ? "FPX 网上银行" : "FPX online banking"}
-                        {isUsdt && (
-                            <span className="mt-1 block font-normal text-gray-600">
-                                {zh ? "收款地址：" : "Paid to: "}<span className="break-all font-mono text-gray-900">{savedAddress || liveAddress || "—"}</span>
-                                {!savedAddress && (
-                                    <span className="mt-1 block text-amber-700">
-                                        {zh ? "当时使用的地址没有记录，此为目前地址。" : "The address used at the time was not recorded. This is the current address."}
-                                    </span>
-                                )}
-                            </span>
+                    <Row icon={Landmark} label={zh ? "支付方式" : "Payment method"}>
+                        {tx.metadata?.is_adjustment ? (zh ? "由职员调整结余" : "Balance change by staff") : methodLabel(tx) || (zh ? "没有记录" : "Not recorded")}
+                        {paidTo && <span className="mt-1 block font-normal text-gray-600">{zh ? "收款户口：" : "Paid to: "}<span className="wrap-anywhere text-gray-900">{paidTo}</span></span>}
+                        {toReceive > 0 && Math.abs(shown - toReceive) > 0.011 && (
+                            <span className="mt-1 block text-amber-800">{zh ? `客户看到的转账金额是 ${rm(shown)}。汇率可能在提交前已更改。` : `The client was asked for ${rm(shown)}. The rate may have changed before they submitted.`}</span>
                         )}
                     </Row>
                     <Row icon={CalendarDays} label={zh ? "日期" : "Date"}>{formatDateTime(tx.created_at)}</Row>

@@ -10,10 +10,14 @@ test("there is always exactly one main account, shown first", () => {
     assert.deepEqual(mains(user, []), ["KYC_BANK"]);
     assert.deepEqual(mains(user, [usdt, bank]), ["KYC_BANK"]);
     assert.deepEqual(mains(user, [usdt, { ...bank, is_default: true }]), ["b"]);
-    assert.deepEqual(mains(user, [{ ...usdt, is_default: true }, { ...bank, is_default: true }]), ["u"]);
-    assert.deepEqual(mains({}, [usdt, bank]), ["u"]);
+    assert.deepEqual(mains({}, [usdt, bank]), ["b"]);
     assert.deepEqual(payoutMethods({}, []), []);
     assert.equal(payoutMethods(user, [usdt, { ...bank, is_default: true }])[0].id, "b");
+});
+
+test("an old USDT account is never offered, even as the main one", () => {
+    const methods = payoutMethods(user, [{ ...usdt, is_default: true }, bank]);
+    assert.deepEqual(methods.map((m) => [m.id, m.main]), [["KYC_BANK", true], ["b", false]]);
 });
 
 test("bank account numbers", () => {

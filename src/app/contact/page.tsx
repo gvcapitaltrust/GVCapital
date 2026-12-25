@@ -50,7 +50,7 @@ function ContactClient() {
                     { label: "Identity verification (KYC)", value: "9:00 am to 6:00 pm, Malaysia time" }
                 ]
             },
-            securityNote: "Beware of scams. Our staff will never ask for your password, 6-digit PIN or crypto wallet recovery phrase. Do not share them with anyone."
+            securityNote: "Beware of scams. Our staff will never ask for your password, 6-digit PIN or bank TAC. Do not share them with anyone."
         },
         zh: {
             hero: {
@@ -81,7 +81,7 @@ function ContactClient() {
                     { label: "身份验证 (KYC)", value: "上午 9 时至傍晚 6 时（马来西亚时间）" }
                 ]
             },
-            securityNote: "慎防诈骗。我们的职员绝不会索取您的密码、6 位数 PIN 码或加密钱包助记词。请勿向任何人透露。"
+            securityNote: "慎防诈骗。我们的职员绝不会索取您的密码、6 位数 PIN 码或银行 TAC 验证码。请勿向任何人透露。"
         }
     };
 

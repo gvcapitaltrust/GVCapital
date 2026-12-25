@@ -4,15 +4,13 @@ export interface SavedMethod {
     bank_name?: string | null;
     account_number?: string | null;
     bank_account_holder?: string | null;
-    usdt_address?: string | null;
     is_default?: boolean | null;
 }
 
 export interface PayoutMethod {
     id: string;
-    kind: "BANK" | "USDT";
     name: string;
-    /** Account number or wallet address, in full. */
+    /** Account number, in full. */
     number: string;
     holder: string;
     /** The bank account checked with the client's identity. Only staff can change it. */
@@ -22,13 +20,12 @@ export interface PayoutMethod {
 
 export const VERIFIED_BANK = "KYC_BANK";
 
-/** Every account a client can be paid to. Exactly one is the main one: the client's choice, else the verified bank account. */
+/** Every bank account a client can be paid to. USDT accounts saved in the past are left out. Exactly one is the main one: the client's choice, else the verified bank account. */
 export function payoutMethods(user: { bank_name?: string | null; account_number?: string | null; bank_account_holder?: string | null }, saved: SavedMethod[]): PayoutMethod[] {
-    const list: Omit<PayoutMethod, "main">[] = saved.map((m) => m.type === "BANK"
-        ? { id: m.id, kind: "BANK", name: m.bank_name || "-", number: m.account_number || "", holder: m.bank_account_holder || "", verified: false }
-        : { id: m.id, kind: "USDT", name: "USDT (TRC20)", number: m.usdt_address || "", holder: "", verified: false });
-    if (user.bank_name && user.account_number) list.push({ id: VERIFIED_BANK, kind: "BANK", name: user.bank_name, number: String(user.account_number), holder: user.bank_account_holder || "", verified: true });
-    const main = saved.find((m) => m.is_default)?.id ?? (list.find((m) => m.verified) ?? list[0])?.id;
+    const banks = saved.filter((m) => m.type === "BANK");
+    const list: Omit<PayoutMethod, "main">[] = banks.map((m) => ({ id: m.id, name: m.bank_name || "-", number: m.account_number || "", holder: m.bank_account_holder || "", verified: false }));
+    if (user.bank_name && user.account_number) list.push({ id: VERIFIED_BANK, name: user.bank_name, number: String(user.account_number), holder: user.bank_account_holder || "", verified: true });
+    const main = banks.find((m) => m.is_default)?.id ?? (list.find((m) => m.verified) ?? list[0])?.id;
     return list.map((m) => ({ ...m, main: m.id === main })).sort((a, b) => Number(b.main) - Number(a.main));
 }
 

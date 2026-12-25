@@ -16,7 +16,6 @@ export type KycField = keyof KycForm | KycDocument;
 
 export const NO_BACK = "Passport";
 export const KYC_FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-export const MAX_KYC_FILE_MB = 10;
 
 /** What each of the five steps still needs, in the order shown. */
 export function kycNeeded(form: KycForm, has: Record<KycDocument, boolean>, today = new Date()): KycField[][] {

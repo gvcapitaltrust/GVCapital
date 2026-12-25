@@ -9,7 +9,7 @@ import Dialog from "@/components/Dialog";
 import { notify } from "@/components/Feedback";
 import PageSkeleton from "@/components/PageSkeleton";
 import { BANKS, bankChoice, OTHER_BANK } from "@/lib/banks";
-import { EMPTY_KYC, kycNeeded, MAX_KYC_FILE_MB, NO_BACK, type KycDocument, type KycField, type KycForm } from "@/lib/kycForm";
+import { EMPTY_KYC, kycNeeded, NO_BACK, type KycDocument, type KycField, type KycForm } from "@/lib/kycForm";
 import { bankAccountNumber } from "@/lib/payoutMethods";
 import { isAdult } from "@/lib/registration";
 import { supabase } from "@/lib/supabaseClient";
@@ -37,6 +37,7 @@ export default function VerifyPage() {
     const [step, setStep] = useState(0);
     const [tried, setTried] = useState(false);
     const [busy, setBusy] = useState<"next" | "close" | null>(null);
+    const [shrinking, setShrinking] = useState(0); // files still being made smaller; saving now would leave them out
     const [submitted, setSubmitted] = useState(false);
     const heading = useRef<HTMLHeadingElement>(null);
 
@@ -224,14 +225,14 @@ export default function VerifyPage() {
         </div>
     );
     const document_ = (side: KycDocument, label: string) => (
-        <FileBox id={side} label={label} file={docs[side]} picture={side === "statement" ? "paper" : side} error={errorOf(side)} lang={lang} onChoose={chooseFile(side)} />
+        <FileBox id={side} label={label} file={docs[side]} picture={side === "statement" ? "paper" : side} error={errorOf(side)} lang={lang} onChoose={chooseFile(side)} onShrinking={(change) => setShrinking((n) => n + change)} />
     );
     const money = AMOUNTS as [string, string, string][];
     const pair = "grid gap-3 sm:grid-cols-2";
 
     return (
         <AuthPage lang={lang} title={zh ? "身份验证" : "Verify your identity"} below={<>
-            <button type="button" disabled={!!busy} onClick={() => run("close", async () => { await save(false); home(); })} className="inline-flex min-h-11 items-center gap-2 px-3 font-semibold text-gv-gold hover:underline disabled:opacity-40 lg:min-h-8">
+            <button type="button" disabled={!!busy || shrinking > 0} onClick={() => run("close", async () => { await save(false); home(); })} className="inline-flex min-h-11 items-center gap-2 px-3 font-semibold text-gv-gold hover:underline disabled:opacity-40 lg:min-h-8">
                 {busy === "close" && <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />}{zh ? "保存并关闭" : "Save and close"}
             </button>
             <p className="leading-relaxed">{zh ? "提交身份证件，即表示您允许 GV 资本信托核实您的身份并进行反洗钱 (AML) 审查。" : "By submitting your ID document, you allow GV Capital Trust to verify your identity and carry out anti-money laundering (AML) checks."}</p>
@@ -250,7 +251,7 @@ export default function VerifyPage() {
                     return (
                         <li key={title} className="relative">
                             <button type="button" aria-label={`${i + 1}. ${title}${done ? (zh ? "，已完成" : ", complete") : ""}`} title={title} aria-current={i === step ? "step" : undefined}
-                                disabled={!!busy || (firstOpen >= 0 && i > firstOpen && i > step)} onClick={() => goTo(i)}
+                                disabled={!!busy || shrinking > 0 || (firstOpen >= 0 && i > firstOpen && i > step)} onClick={() => goTo(i)}
                                 className={`nav-press flex h-11 w-11 items-center justify-center rounded-full border-4 border-white ${i === step ? "bg-gv-gold text-white" : done ? "bg-emerald-100 text-emerald-800" : "bg-gray-100 text-gray-600"}`}>
                                 {done && i !== step ? <Check aria-hidden className="h-4 w-4" /> : <Icon aria-hidden className="h-4 w-4" strokeWidth={1.75} />}
                             </button>
@@ -304,7 +305,7 @@ export default function VerifyPage() {
                             {form.id_type !== NO_BACK && document_("back", zh ? "背面" : "Back")}
                         </div>
                         <ul className="space-y-1">
-                            {(zh ? ["四个角都清楚可见", "没有反光或模糊", `每个文件最大 ${MAX_KYC_FILE_MB} MB`] : ["All 4 corners are shown", "No glare or blur", `Up to ${MAX_KYC_FILE_MB} MB each`]).map((tip) => <li key={tip} className="flex items-center gap-1.5"><Check aria-hidden className="h-3.5 w-3.5 text-emerald-700" />{tip}</li>)}
+                            {(zh ? ["四个角都清楚可见", "没有反光或模糊", "大文件会自动压缩"] : ["All 4 corners are shown", "No glare or blur", "Large files are made smaller for you"]).map((tip) => <li key={tip} className="flex items-center gap-1.5"><Check aria-hidden className="h-3.5 w-3.5 text-emerald-700" />{tip}</li>)}
                         </ul>
                     </>}
                 </>}
@@ -332,8 +333,8 @@ export default function VerifyPage() {
                 </>}
 
                 <div className="flex gap-2 pt-1">
-                    {step > 0 && <button type="button" disabled={!!busy} onClick={() => goTo(step - 1)} className={outlined}>{zh ? "返回" : "Back"}</button>}
-                    <button type="submit" disabled={!!busy} className={`${authButton} flex-1`}>
+                    {step > 0 && <button type="button" disabled={!!busy || shrinking > 0} onClick={() => goTo(step - 1)} className={outlined}>{zh ? "返回" : "Back"}</button>}
+                    <button type="submit" disabled={!!busy || shrinking > 0} className={`${authButton} flex-1`}>
                         {busy === "next" && <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />}{busy === "next" ? (zh ? "保存中…" : "Saving…") : step === LAST ? (zh ? "提交" : "Submit") : (zh ? "下一步" : "Next")}
                     </button>
                 </div>

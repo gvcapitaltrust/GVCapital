@@ -110,6 +110,14 @@ body {
   animation: gold-glow 3s infinite ease-in-out;
 }
 
+/* The path on the home page draws itself from left to right. */
+@keyframes draw-path {
+  from { clip-path: inset(0 100% 0 0); }
+}
+.home-path {
+  animation: draw-path 1.2s ease-out;
+}
+
 /* Menu items give a small press on tap, like a real button. */
 .nav-press {
   transition-property: transform, color, background-color, border-color;

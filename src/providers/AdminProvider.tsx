@@ -261,7 +261,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     };
 
     const handleRejectDeposit = async (tx: any) => {
-        const reason = "Receipt could not be verified";
+        const reason = "The payment slip could not be verified";
         const user = clientOf(tx);
         const amountUSD = txUSD(tx, forexRate);
         const l = labels();
@@ -586,6 +586,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
                 .from('withdrawal_methods')
                 .select('*')
                 .eq('user_id', userId)
+                .eq('type', 'BANK')
                 .order('is_default', { ascending: false });
             
             if (error) throw error;

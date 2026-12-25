@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownToLine, ArrowUpFromLine, Calculator, ChartColumn, ChartPie, ClipboardList, Coins, Handshake, House, IdCard, RefreshCw, UsersRound, Wallet } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Calculator, ChartColumn, ChartPie, ClipboardList, Coins, Handshake, House, IdCard, QrCode, RefreshCw, UsersRound } from "lucide-react";
 import AppNav, { type NavGroup } from "@/components/AppNav";
 import { useAdmin } from "@/providers/AdminProvider";
 
@@ -46,7 +46,7 @@ export default function AdminSidebar({ lang, ...nav }: AdminSidebarProps) {
             label: zh ? "设置" : "Settings",
             items: [
                 { id: "forex", path: "/admin/forex", label: zh ? "汇率" : "Exchange Rate", icon: RefreshCw },
-                { id: "wallet-addresses", path: "/admin/wallet-addresses", label: zh ? "USDT 收款地址" : "USDT Addresses", icon: Wallet },
+                { id: "duitnow", path: "/admin/duitnow", label: zh ? "DuitNow 收款户口" : "DuitNow Account", icon: QrCode },
                 { id: "accounting", path: "/accounting", label: zh ? "会计" : "Accounting", icon: Calculator },
                 { id: "audit", path: "/admin/audit", label: zh ? "操作记录" : "Audit Log", icon: ClipboardList },
             ],

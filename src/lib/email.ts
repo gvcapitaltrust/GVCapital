@@ -303,7 +303,7 @@ export async function sendDepositEmails(adminEmail: string, userEmail: string, u
       ${userUsername ? `<p><strong>Username:</strong> ${esc(userUsername)}</p>` : ''}
       <p><strong>Email:</strong> ${esc(userEmail)}</p>
       <p><strong>Amount:</strong> <span class="highlight">${formattedAmount}</span></p>
-      <p>Please check the receipt against the bank or wallet record before you approve.</p>
+      <p>Please check the payment slip against the bank record before you approve.</p>
       <a href="${link('/admin/deposits')}" class="button">View Deposits</a>
     `
   });
@@ -351,7 +351,7 @@ export async function sendDepositRejectedEmail(userEmail: string, userName: stri
       <h2>Deposit not approved</h2>
       <p>Dear ${esc(userName)},</p>
       <p>We could not verify your deposit request of <span class="highlight">${formattedAmount}</span>.</p>
-      <p><strong>Reason:</strong> ${esc(reason || 'The transfer was not found in our bank or wallet record.')}</p>
+      <p><strong>Reason:</strong> ${esc(reason || 'The transfer was not found in our bank record.')}</p>
       <p>If you have made the transfer, please contact us with the transfer reference number. Otherwise, you can submit a new deposit request.</p>
       <a href="${link('/dashboard/deposit')}" class="button">Make a Deposit</a>
     `
@@ -460,7 +460,7 @@ export async function sendWithdrawalCompletedEmail(
       <p>Dear ${esc(userName)},</p>
       <p>We have paid your withdrawal to your account.</p>
       ${breakdownHtml}
-      <p>Bank transfers may take 1 to 3 working days to appear. USDT transfers usually arrive within 30 minutes.</p>
+      <p>Bank transfers may take 1 to 3 working days to appear.</p>
       <a href="${link('/dashboard/transactions')}" class="button">View Transactions</a>
     `
   });

@@ -93,12 +93,13 @@ CREATE POLICY "wallet_audit_admin_read" ON public.wallet_address_audit
 -- as of this migration. The admin can edit any of them through the
 -- /admin/wallet-addresses page after running this script.
 INSERT INTO public.wallet_addresses (network, address, qr_path, label)
-VALUES
+SELECT * FROM (VALUES
     ('tron',  'TQonQePMsP5yWAdDKJKFpt7NciiSAN8Bc2',           NULL, 'USDT — TRON (TRC20)'),
     ('sol',   'BkR8i2ckroRMejUbA5B6zctAn5ZKTDotE9zgAoJdGVX2', NULL, 'USDT — Solana'),
     ('bep20', '0x2d323ec311d87283e23e919cd3288e013e84ebbb',   NULL, 'USDT — BSC (BEP20)'),
     ('erc20', '0x2d323ec311d87283e23e919cd3288e013e84ebbb',   NULL, 'USDT — Ethereum (ERC20)')
-ON CONFLICT (network) DO NOTHING;
+) AS seed (network, address, qr_path, label)
+WHERE NOT EXISTS (SELECT 1 FROM public.wallet_addresses);
 
 -- ============================================================
 -- 4. Storage bucket: wallet-qr

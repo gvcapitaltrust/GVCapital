@@ -4,6 +4,14 @@ const TYPE_ZH: Record<string, string> = { Deposit: "存款", Withdrawal: "提款
 
 export const typeLabel = (type: string, lang: "en" | "zh") => (lang === "zh" ? TYPE_ZH[type] : undefined) ?? type;
 
+/** How a deposit was paid. New deposits are all by DuitNow; older ones keep the method they used. */
+export function methodLabel(tx: LedgerTx): string {
+    const method = String(tx.metadata?.payment_method || "");
+    if (method === "duitnow") return "DuitNow Transfer";
+    if (method.startsWith("usdt")) return `USDT ${(method.split("_")[1] || "").toUpperCase()}`.trim();
+    return method ? "FPX" : "";
+}
+
 /** Withdrawals, deductions and penalties leave the account. */
 export const isMoneyOut = (tx: LedgerTx): boolean =>
     tx.type === "Withdrawal" || tx.metadata?.adjustment_type === "Decrease" || !!tx.metadata?.is_penalty;

@@ -135,6 +135,60 @@ BEGIN
     END IF;
 END $$;
 
+-- Deposits are by DuitNow Transfer only. The bank accounts are the rows 'duitnow'; clients pay into the active one.
+-- The USDT rows stay for the change history, but the app no longer shows them.
+DO $$
+BEGIN
+    IF to_regclass('public.wallet_addresses') IS NOT NULL THEN
+        ALTER TABLE public.wallet_addresses
+            ADD COLUMN IF NOT EXISTS bank_name TEXT,
+            ADD COLUMN IF NOT EXISTS account_name TEXT;
+        ALTER TABLE public.wallet_addresses DROP CONSTRAINT IF EXISTS wallet_addresses_network_check;
+        ALTER TABLE public.wallet_addresses ADD CONSTRAINT wallet_addresses_network_check
+            CHECK (network IN ('duitnow', 'tron', 'sol', 'bep20', 'erc20'));
+        UPDATE public.wallet_addresses SET is_active = FALSE WHERE network <> 'duitnow' AND is_active;
+
+        -- Several saved accounts, never two in use.
+        ALTER TABLE public.wallet_addresses DROP CONSTRAINT IF EXISTS wallet_addresses_network_key;
+        CREATE UNIQUE INDEX IF NOT EXISTS wallet_addresses_one_active ON public.wallet_addresses (network) WHERE is_active;
+        CREATE UNIQUE INDEX IF NOT EXISTS wallet_addresses_one_account ON public.wallet_addresses (bank_name, address) WHERE network = 'duitnow';
+
+        -- Clients see only the account in use.
+        DROP POLICY IF EXISTS "wallet_addresses_authed_read" ON public.wallet_addresses;
+        CREATE POLICY "wallet_addresses_authed_read" ON public.wallet_addresses
+            FOR SELECT TO authenticated USING (is_active OR public.is_admin());
+    END IF;
+    IF to_regclass('public.wallet_address_audit') IS NOT NULL THEN
+        ALTER TABLE public.wallet_address_audit ADD COLUMN IF NOT EXISTS action TEXT;
+    END IF;
+END $$;
+
+-- Switches the account clients pay into and records it, all or nothing.
+-- Called only by the staff API route, which checks who is asking.
+CREATE OR REPLACE FUNCTION public.use_duitnow_account(p_id UUID, p_by UUID, p_email TEXT, p_name TEXT, p_ip TEXT, p_agent TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE
+    v_old public.wallet_addresses;
+    v_new public.wallet_addresses;
+BEGIN
+    PERFORM 1 FROM wallet_addresses WHERE network = 'duitnow' ORDER BY id FOR UPDATE;
+    SELECT * INTO v_new FROM wallet_addresses WHERE id = p_id AND network = 'duitnow';
+    IF NOT FOUND THEN RETURN FALSE; END IF;
+    IF v_new.is_active THEN RETURN TRUE; END IF;
+    SELECT * INTO v_old FROM wallet_addresses WHERE network = 'duitnow' AND is_active;
+    UPDATE wallet_addresses SET is_active = FALSE WHERE id = v_old.id;
+    UPDATE wallet_addresses SET is_active = TRUE, updated_by = p_by, updated_by_email = p_email WHERE id = p_id;
+    INSERT INTO wallet_address_audit (wallet_id, network, action, old_address, new_address, old_qr_path, new_qr_path,
+        changed_by, changed_by_email, changed_by_name, ip_address, user_agent)
+    VALUES (p_id, 'duitnow', 'used',
+        CASE WHEN v_old.id IS NOT NULL THEN concat_ws(', ', v_old.bank_name, v_old.account_name, v_old.address) END,
+        concat_ws(', ', v_new.bank_name, v_new.account_name, v_new.address), v_old.qr_path, v_new.qr_path,
+        p_by, p_email, p_name, p_ip, p_agent);
+    RETURN TRUE;
+END $$;
+REVOKE ALL ON FUNCTION public.use_duitnow_account(UUID, UUID, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.use_duitnow_account(UUID, UUID, TEXT, TEXT, TEXT, TEXT) TO service_role;
+
 -- A client could replace a signed certificate or a receipt already uploaded.
 DO $$
 BEGIN
@@ -311,7 +365,21 @@ CREATE POLICY "transactions_self_insert" ON public.transactions
         )
     );
 
--- Server clock only: a back-dated deposit would shorten the lock-in.
+-- The rate for deposits: ringgit the client transfers for one US dollar.
+-- KEEP IN STEP WITH depositRate in src/providers/SettingsProvider.tsx.
+CREATE OR REPLACE FUNCTION public.deposit_usd_rate()
+RETURNS NUMERIC
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+    SELECT COALESCE((SELECT value::NUMERIC FROM public.platform_settings WHERE key = 'usd_to_myr_rate' AND value::NUMERIC > 0), 4.4)
+         + COALESCE((SELECT value::NUMERIC FROM public.platform_settings WHERE key = 'forex_spread_rm' AND value::NUMERIC >= 0), 0.20);
+$$;
+
+-- Server clock and server rate only: a back-dated deposit would shorten the
+-- lock-in, and a changed rate would show staff too low a ringgit amount.
 CREATE OR REPLACE FUNCTION public.guard_client_deposit()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -322,7 +390,9 @@ BEGIN
         NEW.created_at := NOW();
         NEW.transfer_date := NOW();
         NEW.metadata := COALESCE(NEW.metadata, '{}'::jsonb)
-            - ARRAY['is_adjustment', 'adjustment_category', 'adjustment_type', 'reason', 'is_penalty'];
+            - ARRAY['is_adjustment', 'adjustment_category', 'adjustment_type', 'reason', 'is_penalty']
+            || jsonb_build_object('forex_rate', public.deposit_usd_rate(),
+                                  'amount_myr', ROUND(NEW.amount * public.deposit_usd_rate(), 2));
     END IF;
     RETURN NEW;
 END;
@@ -566,13 +636,11 @@ BEGIN
             'account_number', p.account_number, 'bank_account_holder', p.bank_account_holder);
     ELSE
         SELECT * INTO v_method FROM public.withdrawal_methods
-        WHERE id::TEXT = p_method_id AND user_id = v_uid;
+        WHERE id::TEXT = p_method_id AND user_id = v_uid AND type = 'BANK';
         IF NOT FOUND THEN
             RETURN jsonb_build_object('ok', FALSE, 'code', 'METHOD_INVALID');
         END IF;
-        v_payout_label := CASE WHEN v_method.type = 'BANK'
-            THEN v_method.bank_name || ' (' || v_method.account_number || ')'
-            ELSE 'USDT TRC20 (' || v_method.usdt_address || ')' END;
+        v_payout_label := v_method.bank_name || ' (' || v_method.account_number || ')';
         v_payout := to_jsonb(v_method) - ARRAY['id', 'user_id', 'is_default', 'created_at', 'updated_at'];
     END IF;
 

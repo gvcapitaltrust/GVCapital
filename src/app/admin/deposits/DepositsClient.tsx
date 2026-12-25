@@ -3,6 +3,7 @@
 import PageSkeleton from "@/components/PageSkeleton";
 import TxReview from "@/components/TxReview";
 import { useAdmin } from "@/providers/AdminProvider";
+import { methodLabel } from "@/lib/txDisplay";
 import { useSettings } from "@/providers/SettingsProvider";
 import DepositDetails from "./DepositDetails";
 
@@ -12,13 +13,13 @@ export default function DepositsClient({ lang }: { lang: "en" | "zh" }) {
     const t = {
         en: {
             title: "Deposits",
-            tip: "Check the receipt against the bank or wallet record before you approve.",
+            tip: "Check the payment slip against the bank record before you approve.",
             none: "No deposits found.",
             detailsLabel: "Deposit Details",
         },
         zh: {
             title: "存款",
-            tip: "批准前，请将收据与银行或钱包记录核对。",
+            tip: "批准前，请将付款单据与银行记录核对。",
             none: "没有存款记录。",
             detailsLabel: "存款详情",
         },
@@ -36,7 +37,7 @@ export default function DepositsClient({ lang }: { lang: "en" | "zh" }) {
             txs={deposits}
             statuses={["Pending", "Approved", "Rejected"]}
             amount={amount}
-            note={(tx) => tx.metadata?.payment_method?.startsWith("usdt") ? `USDT ${(tx.metadata.payment_method.split("_")[1] || "").toUpperCase()}` : tx.metadata?.is_adjustment ? (lang === "zh" ? "由职员调整" : "By staff") : tx.metadata?.payment_method ? "FPX" : ""}
+            note={(tx) => tx.metadata?.is_adjustment ? (lang === "zh" ? "由职员调整" : "By staff") : methodLabel(tx)}
         >
             {(tx, close, closeButton) => (
                 <DepositDetails

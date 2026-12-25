@@ -79,6 +79,7 @@ before(async () => {
     }
     await db.exec(sql("supabase_security_money_migration.sql"));
     await q("UPDATE profiles SET dividend_fund = NULL WHERE id = $1", [IN_FUND[1]]); // staff take one out of the fund
+    await db.exec(sql("supabase_wallet_addresses_migration.sql"));
     await db.exec(sql("supabase_security_money_migration.sql")); // must be re-runnable
 });
 
@@ -155,7 +156,7 @@ test("a client can only insert a pending deposit, dated by the server", async ()
     const id = await client();
     const ins = (type, status, amount, usd = amount, uid = id) => as(id, `INSERT INTO transactions
         (user_id, type, status, amount, original_currency, original_currency_amount, transfer_date, created_at, metadata)
-        VALUES ('${uid}', '${type}', '${status}', ${amount}, 'USD', ${usd}, '2020-01-01', '2020-01-01', '{"adjustment_category":"Dividend","remark":"hi"}')`);
+        VALUES ('${uid}', '${type}', '${status}', ${amount}, 'USD', ${usd}, '2020-01-01', '2020-01-01', '{"adjustment_category":"Dividend","remark":"hi","forex_rate":1,"amount_myr":1}')`);
     await denied(ins("Dividend", "Approved", 500));
     await denied(ins("Deposit", "Approved", 500));
     await denied(ins("Withdrawal", "Pending", -500));
@@ -163,7 +164,7 @@ test("a client can only insert a pending deposit, dated by the server", async ()
     await denied(ins("Deposit", "Pending", 100, 100, ADMIN));
     await ins("Deposit", "Pending", 100);
     const t = await lastTx(id);
-    assert.deepEqual(t.metadata, { remark: "hi" });
+    assert.deepEqual(t.metadata, { remark: "hi", forex_rate: 4.6, amount_myr: 460 }, "staff see the ringgit amount at our rate, not the client's");
     assert.ok(Date.now() - new Date(t.transfer_date) < 60000);
     await q("UPDATE profiles SET is_deactivated = TRUE WHERE id = $1", [id]);
     await denied(ins("Deposit", "Pending", 100));
@@ -316,6 +317,48 @@ test("a balance with more than two decimals can still be withdrawn in full", asy
     await paid(id, "Deposit", 100.13, 1); // locked: the whole principal only
     assert.equal((await withdraw(id, 100.13, "Capital")).ok, true);
     assert.equal((await profile(id)).b, 0);
+});
+
+test("several DuitNow accounts can be saved, and only staff switch the one in use", async () => {
+    const add = (bank, number) => q("INSERT INTO wallet_addresses (network, bank_name, account_name, address, is_active) VALUES ('duitnow', $1, 'Sample', $2, FALSE) RETURNING id", [bank, number]).then((r) => r[0].id);
+    const [a, b] = [await add("Maybank", "500000000001"), await add("CIMB Bank", "700000000002")];
+    await assert.rejects(add("Maybank", "500000000001"), /wallet_addresses_one_account/);
+    const use = (id) => q("SELECT use_duitnow_account($1, $2, 'admin', 'Admin', NULL, NULL) ok", [id, ADMIN]).then((r) => r[0].ok);
+    const id = await client();
+    const seen = () => as(id, "SELECT address FROM wallet_addresses").then((r) => r.map((x) => x.address));
+    assert.deepEqual(await seen(), []);
+    for (const [account, number] of [[a, "500000000001"], [b, "700000000002"], [b, "700000000002"]]) {
+        assert.equal(await use(account), true);
+        assert.deepEqual(await seen(), [number], "a client sees only the account in use");
+    }
+    assert.deepEqual(await q("SELECT action, old_address o, new_address n FROM wallet_address_audit WHERE network = 'duitnow' ORDER BY changed_at"), [
+        { action: "used", o: null, n: "Maybank, Sample, 500000000001" },
+        { action: "used", o: "Maybank, Sample, 500000000001", n: "CIMB Bank, Sample, 700000000002" },
+    ]);
+    const usdt = (await q("SELECT id FROM wallet_addresses WHERE network = 'tron'"))[0].id;
+    for (const bad of [usdt, ADMIN]) assert.equal(await use(bad), false);
+    assert.deepEqual(await seen(), ["700000000002"], "a refused switch leaves the old account in use");
+    await assert.rejects(q("UPDATE wallet_addresses SET is_active = TRUE WHERE id = $1", [a]), /wallet_addresses_one_active/);
+    for (const who of [id, ADMIN]) await assert.rejects(as(who, "SELECT use_duitnow_account($1, $2, '', '', '', '')", [a, who]), /permission denied/);
+    // Both files can run again without new or changed accounts.
+    const all = () => q("SELECT network, address, is_active FROM wallet_addresses ORDER BY network, address");
+    const before = await all();
+    for (const f of ["supabase_wallet_addresses_migration.sql", "supabase_security_money_migration.sql"]) await db.exec(sql(f));
+    assert.deepEqual(await all(), before);
+    await q("DELETE FROM wallet_addresses WHERE network = 'duitnow'");
+});
+
+test("USDT is closed: old addresses are hidden, and money cannot go to a USDT account", async () => {
+    assert.deepEqual(await q("SELECT network FROM wallet_addresses WHERE is_active"), []);
+    await q("INSERT INTO wallet_addresses (network, bank_name, account_name, address) VALUES ('duitnow', 'Maybank', 'Sample', '500000000001')");
+    await db.exec(sql("supabase_security_money_migration.sql"));
+    const id = await client({ balance: 100, depositDaysAgo: 400 });
+    assert.deepEqual((await as(id, "SELECT address FROM wallet_addresses WHERE is_active")).map((r) => r.address), ["500000000001"]);
+    await as(id, "UPDATE wallet_addresses SET address = '999' WHERE network = 'duitnow'"); // no rule lets a client write: nothing changes
+    assert.equal((await q("SELECT address a FROM wallet_addresses WHERE network = 'duitnow'"))[0].a, "500000000001");
+    const usdt = (await q("INSERT INTO withdrawal_methods (user_id, type, usdt_address) VALUES ($1, 'USDT', 'T1') RETURNING id", [id]))[0].id;
+    assert.equal((await withdraw(id, 10, "Capital", PIN, usdt)).code, "METHOD_INVALID");
+    assert.equal((await profile(id)).b, 100);
 });
 
 test("+$100 then -$100 leaves $10,000 as it was", async () => {

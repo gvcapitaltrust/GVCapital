@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Archive, Ban, Banknote, KeyRound, Landmark, LockOpen, PieChart, RotateCcw, SlidersHorizontal, User, Wallet, X } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Archive, Ban, Banknote, KeyRound, Landmark, LockOpen, PieChart, RotateCcw, SlidersHorizontal, User, X } from "lucide-react";
 import { Facts, idTypeName } from "@/app/admin/kyc/KycDetails";
 import IconButton from "@/components/IconButton";
 import InfoTip from "@/components/InfoTip";
@@ -206,21 +206,17 @@ export default function ClientDetails({ user, lang, onClose }: { user: Row; lang
                                 <p className="py-6 text-center text-xs text-gray-600">{zh ? "没有已保存的提款户口。" : "No withdrawal account saved."}</p>
                             ) : (
                                 <ul className="space-y-2 text-xs">
-                                    {methods.map((method) => {
-                                        const isBank = method.type === "BANK";
-                                        const Icon = isBank ? Landmark : Wallet;
-                                        return (
-                                            <li key={method.id} className="flex items-center gap-3 rounded-xl border border-gv-gold/20 bg-gv-gold/5 p-3">
-                                                <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gv-gold/10 text-gv-gold"><Icon className="h-4 w-4" strokeWidth={1.75} /></span>
-                                                <span className="min-w-0 flex-1">
-                                                    <span className="block font-semibold text-gray-900">{isBank ? method.bank_name : "USDT TRC20"}</span>
-                                                    {isBank && <span className="block text-gray-600">{method.bank_account_holder}</span>}
-                                                    <span className="block break-all font-mono text-gray-900">{isBank ? method.account_number : method.usdt_address}</span>
-                                                </span>
-                                                {method.is_default && <span className="rounded-full bg-gv-gold/10 px-2 py-0.5 font-semibold text-gv-gold">{zh ? "主要" : "Main"}</span>}
-                                            </li>
-                                        );
-                                    })}
+                                    {methods.map((method) => (
+                                        <li key={method.id} className="flex items-center gap-3 rounded-xl border border-gv-gold/20 bg-gv-gold/5 p-3">
+                                            <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gv-gold/10 text-gv-gold"><Landmark className="h-4 w-4" strokeWidth={1.75} /></span>
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block font-semibold text-gray-900">{method.bank_name}</span>
+                                                <span className="block text-gray-600">{method.bank_account_holder}</span>
+                                                <span className="block break-all font-mono text-gray-900">{method.account_number}</span>
+                                            </span>
+                                            {method.is_default && <span className="rounded-full bg-gv-gold/10 px-2 py-0.5 font-semibold text-gv-gold">{zh ? "主要" : "Main"}</span>}
+                                        </li>
+                                    ))}
                                 </ul>
                             )
                         )}

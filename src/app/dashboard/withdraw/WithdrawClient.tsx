@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CircleCheck, Coins, Eye, EyeOff, Landmark, LoaderCircle, Lock, LockOpen, TriangleAlert, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeft, CircleCheck, Coins, Eye, EyeOff, Landmark, LoaderCircle, Lock, LockOpen, TriangleAlert, type LucideIcon } from "lucide-react";
 import { sendWithdrawalEmailsAction } from "@/app/actions/email";
 import DepositAgreementModal from "@/components/DepositAgreementModal";
 import Dialog from "@/components/Dialog";
@@ -75,9 +75,8 @@ export default function WithdrawClient({ lang }: { lang: "en" | "zh" }) {
     const methods = payoutMethods(user, withdrawalMethods).map((m) => ({
         id: m.id,
         main: m.main,
-        icon: m.kind === "BANK" ? Landmark : Wallet,
         name: m.name,
-        detail: m.kind === "USDT" ? `${m.number.slice(0, 6)}…${m.number.slice(-6)}` : `**** ${m.number.slice(-4)}${m.verified ? `, ${zh ? "已验证" : "verified"}` : ""}`,
+        detail: `**** ${m.number.slice(-4)}${m.verified ? `, ${zh ? "已验证" : "verified"}` : ""}`,
     }));
     const method = methods.find((m) => m.id === chosenMethod) ?? methods.find((m) => m.main);
 
@@ -207,7 +206,7 @@ export default function WithdrawClient({ lang }: { lang: "en" | "zh" }) {
                                     <label key={m.id} className={choice}>
                                         <input type="radio" name="method" className="sr-only" checked={m.id === method?.id} onChange={() => setChosenMethod(m.id)} />
                                         <span className="flex items-center gap-2">
-                                            <Badge icon={m.icon} />
+                                            <Badge icon={Landmark} />
                                             <span className="min-w-0 flex-1"><span className="block break-words font-semibold text-gray-900">{m.name}</span><span className="block break-words">{m.detail}</span></span>
                                             <Tick on={m.id === method?.id} />
                                         </span>

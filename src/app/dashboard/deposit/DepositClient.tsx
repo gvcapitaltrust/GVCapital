@@ -7,22 +7,24 @@ import { ArrowLeft, Check, CircleCheck, Copy, FileText, Gift, LoaderCircle, Lock
 import { sendDepositEmailsAction } from "@/app/actions/email";
 import DepositAgreementModal from "@/components/DepositAgreementModal";
 import { inLang, notify } from "@/components/Feedback";
+import IconButton from "@/components/IconButton";
 import InfoTip from "@/components/InfoTip";
 import PageSkeleton from "@/components/PageSkeleton";
 import TxTracker from "@/components/TxTracker";
-import { useQrMatch } from "@/hooks/useQrMatch";
-import { useWalletForNetwork } from "@/hooks/useWalletAddresses";
+import { useDuitNowAccount } from "@/hooks/useDuitNowAccount";
 import { formatDate } from "@/lib/dateUtils";
+import { accountLine, qrUrlOf } from "@/lib/duitnow";
 import { addMonths, choseLongLock } from "@/lib/ledger";
+import { shrinkFailed, shrinkFile } from "@/lib/shrinkFile";
 import { supabase } from "@/lib/supabaseClient";
 import { LONG_LOCK_MONTHS, TIERS, getTierByAmount, lockMonthsFor, planFor } from "@/lib/tierUtils";
-import { NETWORK_LABELS, WALLET_NETWORKS, type WalletNetwork } from "@/lib/walletAddresses";
 import { useSettings } from "@/providers/SettingsProvider";
 import { useUser } from "@/providers/UserProvider";
 import { usd } from "../usd";
 
 const QUICK_AMOUNTS = [500, 1000, 3000, 5000];
-const MAX_RECEIPT_MB = 10;
+
+const rm = (n: number) => `RM ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const chip = (on: boolean) => `nav-press min-h-11 rounded-full border px-3 text-xs font-semibold lg:min-h-9 ${on ? "border-gv-gold bg-gv-gold/10 text-gv-gold" : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"}`;
 const primary = "nav-press flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-gv-gold px-4 text-xs font-semibold text-white hover:bg-gv-gold/90 disabled:opacity-40";
@@ -33,26 +35,27 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
     const zh = lang === "zh";
     const router = useRouter();
     const { userProfile: user, transactions, refreshData, requiresDepositAgreement } = useUser();
-    const { depositRate } = useSettings();
+    const { depositRate, rateLoaded, loading: settingsLoading } = useSettings();
     const [agreementOpen, setAgreementOpen] = useState(true); // shown only while an agreement is needed
     const [step, setStep] = useState(0);
     const [amountText, setAmountText] = useState("");
     const [longLock, setLongLock] = useState(false); // Platinum only
-    const [network, setNetwork] = useState<WalletNetwork>("tron");
-    const [sentTo, setSentTo] = useState(""); // the address on screen when the client sent the USDT
+    const [paid, setPaid] = useState({ to: "", myr: 0 }); // the account and amount on screen when the client transferred
     const [receipt, setReceipt] = useState<File | null>(null);
+    const [shrinking, setShrinking] = useState(false);
     const [remark, setRemark] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState<{ ref: string; at: string } | null>(null);
     const heading = useRef<HTMLHeadingElement>(null);
 
-    const { address, qrUrl, loading: addressLoading } = useWalletForNetwork(network);
-    const qrMatch = useQrMatch(qrUrl, address);
+    const { account, loading: accountLoading } = useDuitNowAccount();
+    const qrUrl = account && qrUrlOf(account);
     const preview = useMemo(() => receipt?.type.startsWith("image/") ? URL.createObjectURL(receipt) : null, [receipt]);
     useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
     const amount = Math.round(Number(amountText || 0) * 100) / 100;
     const validAmount = Number.isFinite(amount) && amount > 0;
+    const amountMyr = Math.round(amount * depositRate * 100) / 100;
     const balance = Number(user?.balance_usd || 0);
     const after = balance + (validAmount ? amount : 0);
     const platinum = getTierByAmount(after).id === "platinum";
@@ -70,15 +73,22 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
         requestAnimationFrame(() => { window.scrollTo({ top: 0 }); heading.current?.focus({ preventScroll: true }); });
     };
 
-    const copyAddress = () => navigator.clipboard.writeText(address).then(
-        () => notify(inLang("Address copied.", "地址已复制。"), "success"),
-        () => notify(inLang("Could not copy. Please select the address and copy it.", "无法复制，请手动选择地址复制。")));
+    const copy = (text: string) => navigator.clipboard.writeText(text).then(
+        () => notify(inLang("Copied.", "已复制。"), "success"),
+        () => notify(inLang("Could not copy. Please select it and copy it.", "无法复制，请手动选择复制。")));
 
-    const chooseReceipt = (file?: File) => {
+    const chooseReceipt = async (file?: File) => {
         if (!file) return;
         if (!file.type.startsWith("image/") && file.type !== "application/pdf") return notify(inLang("Please choose a JPG, PNG or PDF file.", "请选择 JPG、PNG 或 PDF 文件。"));
-        if (file.size > MAX_RECEIPT_MB * 1024 * 1024) return notify(inLang("The receipt is larger than 10 MB.", "收据文件超过 10 MB。"));
-        setReceipt(file);
+        setShrinking(true);
+        try {
+            setReceipt(await shrinkFile(file));
+        } catch (e) {
+            console.error("[deposit] shrink:", e);
+            notify(shrinkFailed(zh));
+        } finally {
+            setShrinking(false);
+        }
     };
 
     const submit = async () => {
@@ -107,9 +117,9 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                     remark,
                     forex_rate: depositRate,
                     original_usd_amount: String(amount),
-                    payment_method: `usdt_${network}`,
-                    payment_address: sentTo || null,
-                    payment_network: network,
+                    payment_method: "duitnow",
+                    payment_address: paid.to,
+                    shown_myr: paid.myr,
                     ...(platinum && { lock_in_months: monthsAfter }),
                 },
             }]);
@@ -156,9 +166,8 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
         );
     }
 
-    const steps = zh ? ["金额", "转账", "收据"] : ["Amount", "Transfer", "Receipt"];
-    const titles = zh ? ["您想存入多少？", `请转账 ${usd(amount)} 等值的 USDT`, "上传您的收据"] : ["How much would you like to deposit?", `Send ${usd(amount)} in USDT`, "Upload your receipt"];
-    const networkName = NETWORK_LABELS[network][lang];
+    const steps = zh ? ["金额", "转账", "上传"] : ["Amount", "Transfer", "Upload"];
+    const titles = zh ? ["您想存入多少？", `请以 DuitNow 转账 ${rm(amountMyr)}`, "上传付款单据"] : ["How much would you like to deposit?", `Transfer ${rm(amountMyr)} by DuitNow`, "Upload your payment slip"];
     const planName = planFor(user?.tier, after).name;
 
     return (
@@ -168,7 +177,7 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                     <ArrowLeft aria-hidden className="h-4 w-4" />
                 </button>
                 <h1 className="text-sm font-semibold text-gray-900">{zh ? "存款" : "Deposit"}</h1>
-                <InfoTip text={zh ? "请先转账，再上传收据。我们核对后入账，一般在 24 小时内完成。" : "Transfer the amount, then upload your receipt. We credit your account after checking it, usually within 24 hours."} />
+                <InfoTip text={zh ? "请先转账，再上传付款单据。我们核对后入账，一般在 24 小时内完成。" : "Transfer the amount, then upload your payment slip. We credit your account after checking it, usually within 24 hours."} />
             </div>
 
             <ol aria-label={zh ? "步骤" : "Steps"} className="flex items-center gap-2 rounded-2xl border border-gray-200 bg-white p-3">
@@ -185,7 +194,7 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
 
             <div className="grid items-start gap-3 md:grid-cols-[3fr_2fr] [&>*]:min-w-0">
                 <form
-                    onSubmit={(e) => { e.preventDefault(); if (step === 0) { if (validAmount) goTo(1); } else if (step === 1) { setSentTo(address); goTo(2); } else submit(); }}
+                    onSubmit={(e) => { e.preventDefault(); if (step === 0) { if (validAmount && rateLoaded) goTo(1); } else if (step === 1) { if (account) { setPaid({ to: accountLine(account), myr: amountMyr }); goTo(2); } } else submit(); }}
                     className="space-y-3 rounded-2xl border border-gray-200 bg-white p-3 sm:p-4"
                 >
                     <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-gray-900 outline-none">{titles[step]}</h2>
@@ -195,17 +204,15 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                             <div>
                                 <label htmlFor="deposit-amount">{zh ? "金额 (USD)" : "Amount (USD)"}</label>
                                 <input id="deposit-amount" type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0.00" value={amountText} onChange={(e) => setAmountText(e.target.value)} className="mt-1 w-full tabular-nums" />
-                                <p className="mt-1 min-h-4 tabular-nums">{validAmount && `${zh ? "约" : "About"} RM ${(amount * depositRate).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
+                                <p className="mt-1 min-h-4 tabular-nums">{validAmount && rateLoaded && `${zh ? "转账金额" : "You transfer"} ${rm(amountMyr)} (USD 1 = RM ${depositRate.toFixed(4).replace(/0{1,2}$/, "")})`}</p>
+                                {!rateLoaded && !settingsLoading && <p role="alert" className="text-red-700">{zh ? "无法加载汇率，请刷新页面。" : "Could not load the exchange rate. Please refresh the page."}</p>}
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 {QUICK_AMOUNTS.map((n) => <button key={n} type="button" aria-pressed={amount === n} onClick={() => setAmountText(String(n))} className={chip(amount === n)}>$ {n.toLocaleString("en-US")}</button>)}
                             </div>
                             <div>
                                 <p className="mb-1">{zh ? "付款方式" : "Payment method"}</p>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className="flex min-h-9 items-center gap-1.5 rounded-full border border-gv-gold bg-gv-gold/10 px-3 font-semibold text-gv-gold"><Check aria-hidden className="h-3.5 w-3.5" />USDT</span>
-                                    <span className="flex min-h-9 items-center rounded-full border border-gray-200 bg-gray-50 px-3 text-gray-600">{zh ? "FPX 网上银行（暂未开放）" : "FPX Online Banking (not available yet)"}</span>
-                                </div>
+                                <span className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-gv-gold bg-gv-gold/10 px-3 font-semibold text-gv-gold"><Check aria-hidden className="h-3.5 w-3.5" />DuitNow Transfer</span>
                             </div>
                             {validAmount && platinum && (
                                 <fieldset>
@@ -245,39 +252,44 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                                     </p>
                                 )}
                             </div>
-                            <div className="flex"><button type="submit" disabled={!validAmount} className={primary}>{zh ? "下一步" : "Next"}</button></div>
+                            <div className="flex"><button type="submit" disabled={!validAmount || !rateLoaded} className={primary}>{zh ? "下一步" : "Next"}</button></div>
                         </>
                     )}
 
                     {step === 1 && (
                         <>
-                            <div role="group" aria-label={zh ? "网络" : "Network"}>
-                                <p className="mb-1">{zh ? "网络" : "Network"}</p>
-                                <div className="flex flex-wrap gap-2">
-                                    {WALLET_NETWORKS.map((n) => <button key={n} type="button" aria-pressed={n === network} onClick={() => setNetwork(n)} className={chip(n === network)}>{NETWORK_LABELS[n][lang]}</button>)}
-                                </div>
-                            </div>
-                            <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
-                                <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white p-2 text-center">
-                                    {qrUrl && qrMatch === "match"
-                                        // eslint-disable-next-line @next/next/no-img-element
-                                        ? <img src={qrUrl} alt={zh ? `${networkName} 收款二维码` : `QR code for ${networkName}`} className="h-full w-full object-contain" />
-                                        : <p>{qrUrl && qrMatch === "checking" ? (zh ? "载入中…" : "Loading…") : (zh ? "暂无二维码，请复制收款地址。" : "No QR code. Please copy the address.")}</p>}
-                                </div>
-                                <div className="w-full min-w-0 flex-1 space-y-2">
-                                    <p>{zh ? "收款地址" : "Wallet address"}</p>
-                                    <p className="select-all break-all font-mono text-sm text-gray-900">{address || "-"}</p>
-                                    {!address && !addressLoading && <p role="alert" className="text-red-700">{zh ? "无法加载此网络的收款地址，请刷新页面或选择其他网络。" : "Could not load the address for this network. Refresh the page or choose another network."}</p>}
-                                    <button type="button" disabled={!address} onClick={copyAddress} className={`${secondary} inline-flex items-center gap-2`}><Copy aria-hidden className="h-4 w-4" />{zh ? "复制地址" : "Copy address"}</button>
-                                </div>
-                            </div>
-                            <p className={warning}>
+                            {accountLoading ? <p role="status" className="flex min-h-32 items-center justify-center gap-2"><LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />{zh ? "载入中…" : "Loading…"}</p>
+                                : !account ? <p role="alert" className="py-8 text-center text-red-700">{zh ? "目前无法显示收款户口，请刷新页面或联系我们。请勿转账。" : "The account for deposits is not available now. Please refresh the page or contact us. Do not transfer yet."}</p>
+                                : (
+                                    <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+                                        {qrUrl && (
+                                            <div className="h-40 w-40 shrink-0 rounded-lg border border-gray-200 bg-white p-2">
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img src={qrUrl} alt={zh ? "DuitNow 二维码" : "DuitNow QR code"} className="h-full w-full object-contain" />
+                                            </div>
+                                        )}
+                                        <dl className="w-full min-w-0 flex-1 divide-y divide-gray-100">
+                                            {([
+                                                [zh ? "转账金额" : "Amount to transfer", rm(amountMyr), amountMyr.toFixed(2)],
+                                                [zh ? "银行" : "Bank", account.bank_name],
+                                                [zh ? "户口名称" : "Account name", account.account_name],
+                                                [zh ? "户口号码" : "Account number", account.address, account.address],
+                                            ] as [string, string, string?][]).map(([label, value, toCopy]) => (
+                                                <div key={label} className="flex min-h-11 items-center gap-2 py-1">
+                                                    <div className="min-w-0 flex-1"><dt>{label}</dt><dd className="select-all wrap-anywhere text-sm font-semibold tabular-nums text-gray-900">{value}</dd></div>
+                                                    {toCopy && <IconButton icon={Copy} label={`${zh ? "复制" : "Copy "}${zh ? label : label.toLowerCase()}`} onClick={() => copy(toCopy)} />}
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </div>
+                                )}
+                            {account && <p className={warning}>
                                 <TriangleAlert aria-hidden className="h-4 w-4 shrink-0" />
-                                <span>{zh ? `只可使用 ${networkName} 网络发送 USDT。使用其他网络转账将无法追回。请从您本人名下的钱包转账。` : `Send only USDT, and only on ${networkName}. Transfers on another network cannot be recovered. Please send from a wallet in your own name.`}</span>
-                            </p>
+                                <span>{zh ? `请在银行应用程式选择 DuitNow Transfer，并转账准确金额 ${rm(amountMyr)}。请从您本人名下的银行户口转账，并保存付款单据。` : `In your bank's app, choose DuitNow Transfer and pay exactly ${rm(amountMyr)}. Use a bank account in your own name, and save the payment slip.`}</span>
+                            </p>}
                             <div className="flex gap-2">
                                 <button type="button" onClick={() => goTo(0)} className={secondary}>{zh ? "返回" : "Back"}</button>
-                                <button type="submit" disabled={!address} className={primary}>{zh ? "我已转账" : "I have sent the USDT"}</button>
+                                <button type="submit" disabled={!account} className={primary}>{zh ? "我已转账" : "I have transferred"}</button>
                             </div>
                         </>
                     )}
@@ -287,16 +299,16 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                             <div className="relative flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-gray-400 bg-gray-50 p-3 text-center focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-gv-gold hover:bg-gray-100">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 {preview ? <img src={preview} alt="" className="max-h-48 max-w-full rounded object-contain" /> : receipt ? <FileText aria-hidden className="h-6 w-6 text-gv-gold" /> : <UploadCloud aria-hidden className="h-6 w-6 text-gv-gold" />}
-                                <label htmlFor="deposit-receipt" className="max-w-full break-words font-semibold text-gray-900">{receipt ? receipt.name : (zh ? "上传转账收据" : "Upload transfer receipt")}</label>
-                                <p>{receipt ? (zh ? "点击可更换文件" : "Select again to change the file") : (zh ? "JPG、PNG 或 PDF，最大 10 MB" : "JPG, PNG or PDF, up to 10 MB")}</p>
-                                <input id="deposit-receipt" type="file" accept="image/*,.pdf" onChange={(e) => { chooseReceipt(e.target.files?.[0]); e.target.value = ""; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+                                <label htmlFor="deposit-receipt" className="max-w-full break-words font-semibold text-gray-900">{receipt ? receipt.name : (zh ? "上传 DuitNow 付款单据" : "Upload DuitNow payment slip")}</label>
+                                <p role="status">{shrinking ? (zh ? "正在压缩文件…" : "Making the file smaller…") : receipt ? (zh ? "点击可更换文件" : "Select again to change the file") : (zh ? "JPG、PNG 或 PDF。大文件会自动压缩。" : "JPG, PNG or PDF. Large files are made smaller for you.")}</p>
+                                <input id="deposit-receipt" type="file" accept="image/*,.pdf" disabled={shrinking || submitting} onChange={(e) => { chooseReceipt(e.target.files?.[0]); e.target.value = ""; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
                             </div>
                             <label className="block">{zh ? "备注（选填）" : "Remark (optional)"}
                                 <textarea rows={2} maxLength={500} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={zh ? "给职员的备注" : "Add a note for our staff"} className="mt-1 w-full" />
                             </label>
                             <div className="flex gap-2">
                                 <button type="button" disabled={submitting} onClick={() => goTo(1)} className={secondary}>{zh ? "返回" : "Back"}</button>
-                                <button type="submit" disabled={submitting || !receipt} className={primary}>
+                                <button type="submit" disabled={submitting || shrinking || !receipt} className={primary}>
                                     {submitting && <LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />}
                                     {submitting ? (zh ? "提交中…" : "Submitting…") : (zh ? "提交存款" : "Submit deposit")}
                                 </button>
@@ -310,7 +322,7 @@ export default function DepositClient({ lang }: { lang: "en" | "zh" }) {
                     <dl className="mt-1 divide-y divide-gray-100">
                         {([
                             [zh ? "金额" : "Amount", validAmount ? usd(amount) : "-"],
-                            ...(step > 0 ? [[zh ? "网络" : "Network", networkName]] : []),
+                            ...(step > 0 ? [[zh ? "DuitNow 转账" : "DuitNow Transfer", rm(step === 2 ? paid.myr : amountMyr)]] : []),
                             [zh ? "存款后结余" : "Balance after", validAmount ? usd(after) : "-"],
                             [zh ? "存款后配套" : "Plan after", validAmount ? planName : "-"],
                             [zh ? "锁定期" : "Lock-in period", validAmount ? (zh ? `${monthsAfter} 个月` : `${monthsAfter} months`) : "-"],

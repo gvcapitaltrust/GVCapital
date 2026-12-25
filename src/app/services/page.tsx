@@ -39,7 +39,7 @@ function ServicesClient() {
                     icon: <BarChart3 className="h-8 w-8" />,
                     title: "Monthly Dividends",
                     desc: "Dividends are credited to your account every month. The target rate is 3% to 6% a month, depending on your plan. Rates are targets and are not guaranteed.",
-                    features: ["Rate depends on your plan", "Withdraw by bank transfer or USDT", "Monthly statements in PDF"]
+                    features: ["Rate depends on your plan", "Withdraw to your bank account", "Monthly statements in PDF"]
                 },
                 {
                     icon: <Globe className="h-8 w-8" />,
@@ -76,7 +76,7 @@ function ServicesClient() {
                     icon: <BarChart3 className="h-8 w-8" />,
                     title: "每月股息",
                     desc: "股息每月存入您的户口。目标股息率为每月 3% 至 6%，依配套而定。股息率仅为目标，并非保证。",
-                    features: ["股息率依配套而定", "可经银行转账或 USDT 提款", "每月 PDF 结单"]
+                    features: ["股息率依配套而定", "可提款至您的银行户口", "每月 PDF 结单"]
                 },
                 {
                     icon: <Globe className="h-8 w-8" />,

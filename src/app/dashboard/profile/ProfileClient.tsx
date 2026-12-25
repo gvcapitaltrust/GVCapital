@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, FileText, Landmark, Plus, ShieldCheck, Trash2, Wallet, UserRound } from "lucide-react";
+import { Download, FileText, Landmark, Plus, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { confirmAction, notify } from "@/components/Feedback";
 import IconButton from "@/components/IconButton";
 import InfoTip from "@/components/InfoTip";
@@ -91,7 +91,7 @@ export default function ProfileClient({ lang }: { lang: "en" | "zh" }) {
     const remove = async (m: PayoutMethod) => {
         const ok = await confirmAction({
             title: zh ? "删除此提款户口？" : "Remove this withdrawal account?",
-            rows: [[m.name, m.kind === "BANK" ? `•••• ${m.number.slice(-4)}` : `${m.number.slice(0, 6)}…${m.number.slice(-6)}`]],
+            rows: [[m.name, `•••• ${m.number.slice(-4)}`]],
             confirmLabel: zh ? "删除" : "Remove",
             danger: true,
         });
@@ -132,16 +132,14 @@ export default function ProfileClient({ lang }: { lang: "en" | "zh" }) {
                 <h2 id="accounts-title" className="mb-2 text-sm font-semibold text-gray-900">{zh ? "提款户口" : "Withdrawal accounts"}</h2>
                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {methods.map((m) => (
-                        <li key={m.id} className={`flex min-h-36 min-w-0 flex-col justify-between gap-3 rounded-2xl p-4 text-gray-200 ${m.kind === "BANK" ? "bg-slate-900" : "bg-green-900"}`}>
+                        <li key={m.id} className="flex min-h-36 min-w-0 flex-col justify-between gap-3 rounded-2xl p-4 bg-slate-900 text-gray-200">
                             <div className="flex items-start gap-2">
-                                {m.kind === "BANK" ? <Landmark aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} /> : <Wallet aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />}
+                                <Landmark aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                                 <p className="min-w-0 flex-1 break-words font-semibold text-white">{m.name}</p>
                                 {m.main && <span className="shrink-0 rounded-full bg-white px-2 py-0.5 font-semibold text-gv-gold">{zh ? "主要" : "Main"}</span>}
                             </div>
                             <div>
-                                {m.kind === "BANK"
-                                    ? <p className="text-sm font-semibold tabular-nums text-white"><span aria-hidden>•••• •••• </span><span className="sr-only">{zh ? "户口号码末四位 " : "Account number ending "}</span>{m.number.slice(-4)}</p>
-                                    : <p className="break-all font-semibold text-white">{m.number}</p>}
+                                <p className="text-sm font-semibold tabular-nums text-white"><span aria-hidden>•••• •••• </span><span className="sr-only">{zh ? "户口号码末四位 " : "Account number ending "}</span>{m.number.slice(-4)}</p>
                                 {m.holder && <p className="mt-0.5 break-words">{m.holder}</p>}
                             </div>
                             <div className="flex min-h-11 items-center justify-between gap-2 lg:min-h-8">

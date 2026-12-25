@@ -1,27 +1,45 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { Camera, CircleCheck, FileText } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, CircleCheck, FileText, LoaderCircle } from "lucide-react";
 import { notify } from "@/components/Feedback";
-import { KYC_FILE_TYPES, MAX_KYC_FILE_MB } from "@/lib/kycForm";
+import { KYC_FILE_TYPES } from "@/lib/kycForm";
+import { shrinkFailed, shrinkFile } from "@/lib/shrinkFile";
 
 /** "id/front_1766649600000_ic.jpg" was uploaded as "ic.jpg". */
 const nameOf = (path: string) => path.split("/").pop()!.replace(/^[a-z]+_\d+_/, "");
 
 /** Choose one document. `file` is what was just chosen, or the storage path of one sent before. */
-export default function FileBox({ id, label, file, picture, error, lang, onChoose }: {
+export default function FileBox({ id, label, file, picture, error, lang, onChoose, onShrinking }: {
     id: string; label: string; file: File | string | null; picture: "front" | "back" | "paper"; error: string; lang: "en" | "zh"; onChoose: (file: File) => void;
+    /** +1 when a file starts being made smaller, -1 when it is done. */
+    onShrinking: (change: 1 | -1) => void;
 }) {
     const zh = lang === "zh";
     const preview = useMemo(() => file instanceof File && file.type.startsWith("image/") ? URL.createObjectURL(file) : null, [file]);
 
-    const choose = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const [shrinking, setShrinking] = useState(false);
+    // Another document may be chosen while this one is made smaller, so call the newest onChoose.
+    const latest = useRef(onChoose);
+    useEffect(() => { latest.current = onChoose; });
+
+    const choose = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const chosen = e.target.files?.[0];
         e.target.value = "";
         if (!chosen) return;
         if (!KYC_FILE_TYPES.includes(chosen.type)) return notify(zh ? "请选择 JPG、PNG、WebP 或 PDF 文件。" : "Choose a JPG, PNG, WebP or PDF file.");
-        if (chosen.size > MAX_KYC_FILE_MB * 1024 * 1024) return notify(zh ? `文件超过 ${MAX_KYC_FILE_MB} MB。` : `The file is larger than ${MAX_KYC_FILE_MB} MB.`);
-        onChoose(chosen);
+        setShrinking(true);
+        onShrinking(1);
+        try {
+            const small = await shrinkFile(chosen);
+            latest.current(small);
+        } catch (error) {
+            console.error("[verify] shrink:", error);
+            notify(shrinkFailed(zh));
+        } finally {
+            setShrinking(false);
+            onShrinking(-1);
+        }
     };
 
     return (
@@ -39,10 +57,10 @@ export default function FileBox({ id, label, file, picture, error, lang, onChoos
                     </svg>
                 )}
                 <label htmlFor={id} className="flex items-center justify-center gap-1 font-semibold">{file ? <CircleCheck aria-hidden className="h-4 w-4 shrink-0" /> : <Camera aria-hidden className="h-4 w-4 shrink-0" />}{label}</label>
-                {file
+                {shrinking ? <p role="status" className="flex items-center gap-1.5"><LoaderCircle aria-hidden className="h-4 w-4 animate-spin" />{zh ? "正在压缩文件…" : "Making the file smaller…"}</p> : file
                     ? <p className="max-w-full wrap-anywhere">{typeof file === "string" ? nameOf(file) : file.name}<span className="block">{zh ? "点击可更换" : "Select to change"}</span></p>
                     : <p>{zh ? "上传照片或 PDF" : "Upload a photo or PDF"}</p>}
-                <input id={id} type="file" accept={KYC_FILE_TYPES.join(",")} aria-invalid={!!error} aria-describedby={`${id}-error`} onChange={choose} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+                <input id={id} type="file" accept={KYC_FILE_TYPES.join(",")} disabled={shrinking} aria-invalid={!!error} aria-describedby={`${id}-error`} onChange={choose} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
             </div>
             <p id={`${id}-error`} aria-live="polite" className="mt-1 text-red-700 empty:hidden">{error}</p>
         </div>
