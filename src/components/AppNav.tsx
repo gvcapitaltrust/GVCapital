@@ -99,14 +99,14 @@ export function NavList({ groups, lang, accent = "gold", compact = false, locked
                         {group.items.map((item) => {
                             const Icon = item.icon;
                             const active = item.id === current;
-                            const className = `nav-press relative flex min-h-11 w-full items-center rounded-full border text-left text-xs transition-colors lg:min-h-[30px] ${compact ? "justify-center" : "gap-2 px-2.5"} ${
+                            const className = `nav-press relative flex min-h-11 w-full items-center rounded-full border text-left text-xs transition-colors lg:min-h-[30px] ${compact ? "justify-center" : "gap-2 pl-5 pr-2.5"} ${
                                 item.locked ? "border-transparent text-gray-500" : active ? `font-semibold ${ACCENT[accent].active}` : "border-transparent font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900"
                             }`;
                             const body = (
                                 <>
                                     <Icon aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                                     <span className={compact ? "sr-only" : "flex-1 truncate"}>{item.label}</span>
-                                    {item.locked && !compact && <Lock aria-hidden className="h-3.5 w-3.5" />}
+                                    {item.locked && !compact && <Lock aria-hidden className="-mr-1.5 h-3.5 w-3.5 shrink-0" />}
                                     <Count n={item.count} className={compact ? "absolute right-1 top-0" : ""} />
                                 </>
                             );
@@ -209,7 +209,7 @@ export default function AppNav({ lang, groups, barIds, brand, footer, accent = "
                         title={toggleLabel}
                         aria-expanded={!collapsed}
                         onClick={onToggleCollapse}
-                        className={`nav-press flex min-h-[30px] w-full items-center rounded-full text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : "gap-2 px-2.5"}`}
+                        className={`nav-press flex min-h-[30px] w-full items-center rounded-full text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : "gap-2 pl-5 pr-2.5"}`}
                     >
                         <ChevronsLeft aria-hidden className={`h-4 w-4 transition-transform duration-200 motion-reduce:transition-none ${collapsed ? "rotate-180" : ""}`} strokeWidth={1.75} />
                         {!collapsed && toggleLabel}
@@ -227,4 +227,4 @@ export default function AppNav({ lang, groups, barIds, brand, footer, accent = "
 }
 
 export const navFooterButton = (compact: boolean) =>
-    `nav-press flex min-h-11 w-full items-center rounded-full text-xs font-medium text-gray-700 lg:min-h-[30px] ${compact ? "justify-center" : "gap-2 px-2.5"}`;
+    `nav-press flex min-h-11 w-full items-center rounded-full text-xs font-medium text-gray-700 lg:min-h-[30px] ${compact ? "justify-center" : "gap-2 pl-5 pr-2.5"}`;
